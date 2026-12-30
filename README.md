@@ -10,7 +10,7 @@ Pi Scan is a machine controller rather than a general camera application. It exp
 
 For a working scanner you need:
 
-* A Raspberry Pi or similar Linux computer with an X11 desktop session
+* A Raspberry Pi or similar Linux computer with a desktop session
 * Two supported cameras and their USB cables
 * `chdkptp`, which the installer requires whichever cameras are used, and CHDK on each
   Canon compact camera
@@ -29,26 +29,30 @@ Avoid a USB hub if at all possible. In the original Pi Scan a substantial share 
 
 ### Touch Screen or Mouse
 
-The graphical interface can be operated by touch or with a mouse. As in Pi Scan 1.5, the two
-are alternatives chosen once for the console rather than at runtime: a mouse and any HDMI
-screen, or the official Raspberry Pi touchscreen. Set `PI_SCAN_INPUT` in
-`/etc/default/pi-scan` to `mouse` or `touch`, or pass `--input` when running the command
-directly. The touch setting adds the mtdev provider that panel needs.
+The graphical interface can be operated by touch or with a mouse. As in Pi Scan 1.5, the two are alternatives chosen once for the console rather than at runtime: a mouse and any HDMI screen, or a touchscreen such as the official one of Raspberry Pi. Set `PI_SCAN_INPUT` in `/etc/default/pi-scan` to `mouse` or `touch`, or pass `--input` when running the command directly. The choice applies from the next start of Pi Scan.
 
 ### Keyboard
 
-The scanner can be operated entirely from a keyboard. Enter performs the main action shown on the current screen. Tab swaps the odd and even cameras before focus is locked. Use `+`, `-`, and `0` to enlarge, reduce, and reset the preview; pan it with the arrow keys or WASD.
+A complete book can be scanned from a keyboard alone. Enter performs the main action shown on the current screen. Tab swaps the odd and even cameras until the scanning screen appears. Esc closes Pi Scan and ejects the scan disk.
 
-During scanning, Space, B, or C captures a page pair. R rescans the previous pair. X starts recovery after a camera failure.
+On the screen with the camera settings, these keys choose the previous and the next value:
+
+* `U` and `I` for the zoom of the even camera, `O` and `P` for that of the odd camera
+* `H` and `J` for the shutter speed of the even camera, `K` and `L` for that of the odd camera
+
+Use `+`, `-`, and `0` to enlarge, reduce, and reset the pictures on the screen: the test photographs, or the previews of the last pair. While they are enlarged, pan them with the arrow keys, WASD, or `2`, `4`, `6`, and `8`.
+
+During scanning, Space, B, or C captures a page pair. R rescans the previous pair. X starts recovery after a camera failure. A key that is held down acts once, unless it enlarges, reduces, or pans the pictures.
 
 The numeric keypad behavior from Pi Scan 1.5 is retained. Its meaning depends on the screen:
 
-* `1` prepares cameras, focuses them, or starts recovery
+* `1` prepares the cameras, focuses them or keeps the focus of the last book, starts recovery, tries a failed start again, or begins with the next book or another disk
 * `2` installs an offered update, saves a CHDK log, or turns off the cameras
-* `3` focuses, rescans, or saves a CHDK log
+* `3` takes a test photograph with both cameras, focuses, rescans, or saves a CHDK log
 * `5` swaps camera sides or finishes the book
+* `9` closes Pi Scan after a finished book
 
-No number key takes a photograph, so an accidental keypress cannot consume the next two page numbers.
+No number key captures a page pair, so an accidental keypress cannot consume the next two page numbers.
 
 ### USB Foot Pedal
 
@@ -58,13 +62,13 @@ Most inexpensive USB pedals present themselves as keyboards. Configure the pedal
 
 A switch between GPIO21 and ground can be used as a capture pedal. Pi Scan configures that pin as an active-low input. The pedal takes photographs only on the scanning screen. It does nothing while zoom, shutter or focus is being set, and nothing while a capture failure is displayed, so acknowledging that failure cannot consume a page pair.
 
-The application continues to accept touch and keyboard input if GPIO cannot be opened, and shows a warning instead of refusing to start.
+The application continues to accept touch and keyboard input if GPIO cannot be opened, and shows a warning instead of refusing to start. [INSTALL.md](INSTALL.md) names the package that GPIO needs on a Raspberry Pi.
 
 ## Cameras
 
 ### CHDK Cameras
 
-CHDK must already be installed on each camera and must boot when the camera is turned on. Install the complete CHDK build made for the camera's exact Canon firmware version. A build for a model with a similar name, or even for a different firmware revision of the same model, is not a substitute.
+CHDK must already be installed on each camera and must boot when the camera is turned on; [CAMERAS.md](CAMERAS.md) gives the steps. Install the complete CHDK build made for the camera's exact Canon firmware version. A build for a model with a similar name, or even for a different firmware revision of the same model, is not a substitute.
 
 Pi Scan communicates with CHDK through the `chdkptp` command-line client. Each camera must:
 
@@ -88,15 +92,15 @@ The gPhoto2 backend is optional; install it only when it is needed. Use `--no-gp
 
 Pi Scan 2 is distributed as a Python package rather than a complete Raspberry Pi disk image. This is less convenient than writing a single image, but the scanner is no longer fixed to the operating system that was current when the image was built.
 
-The complete scanner installation is described in [INSTALL.md](INSTALL.md). From an unpacked source release or Git checkout:
+The complete installation, from an empty SD card to a running scanner, is described in [INSTALL.md](INSTALL.md). It ends with the installer, run from an unpacked source release or Git checkout:
 
 ```sh
 sudo sh deploy/install.sh
 ```
 
-The installer creates an isolated environment under `/opt/pi-scan`, installs a systemd service, adds USB-camera access rules, and prepares the scanner account for GPIO and removable-media access. It refuses to run the application as root.
+The installer creates an isolated environment under `/opt/pi-scan`, puts Pi Scan in the menu and in the login programs of the desktop, adds USB-camera access rules, and gives the scanner account access to the cameras and GPIO. It refuses to install Pi Scan for root.
 
-The service expects an X11 desktop session belonging to the scanner account. Read [deploy/README.md](deploy/README.md) before enabling it.
+Pi Scan runs in the desktop session of the scanner account, on the Wayland desktop that Raspberry Pi OS starts as well as on its X11 desktop. [deploy/README.md](deploy/README.md) explains why it is not a system service, and what the display and input settings do.
 
 For development, or to try the interface without cameras:
 
@@ -126,41 +130,54 @@ Put the scan disk in its reader before beginning. Pi Scan accepts exactly one re
 * `pi-scan.conf` for camera sides, zoom, and shutter choices
 * `debug/error.log` for a readable error history
 * `debug/events.jsonl` for detailed machine-readable events
+* `debug/session.txt`, by which Pi Scan recognizes the disk that it began with
 * `images/.pi-scan-previews/` for the preview and focus-inspection images
 
 Existing numbered images are left alone. A new session continues with the next even page number, so a book can be scanned over more than one session as long as its files remain on the disk.
 
+Before each step Pi Scan checks that the disk it began with is still in its place. It writes nothing to another disk, not even to one with the same name or to a copy. [The Disk Was Pulled Out or Exchanged](#the-disk-was-pulled-out-or-exchanged) describes how to go on.
+
 ## Usage
 
-Start the installed service with:
+An installed scanner starts Pi Scan by itself when the desktop appears. Start it again from the desktop menu with Graphics > Pi Scan. Do not start it from an SSH session: the system lets only a program of the desktop eject the scan disk.
 
-```sh
-sudo systemctl enable --now pi-scan.service
-```
-
-For a temporary hardware run from a development checkout, use:
+For a temporary hardware run from a development checkout, use this in a terminal on the desktop:
 
 ```sh
 python -m pip install -e ".[ui,hardware]"
 pi-scan-ui --hardware
 ```
 
-Pi Scan waits for the scan disk, verifies that it can write to it, and then searches for the cameras. Both cameras must be present before scanning begins.
+Pi Scan waits for the scan disk, verifies that it can write to it, and then searches for the cameras. Both cameras must be present before scanning begins. If something is missing, the screen names it; correct it and select Try again, or press Enter or `1`.
 
 ### Scanning Steps
 
 1. Insert the scan disk and turn on both cameras. Wait for CHDK to finish booting before connecting them if that is what their boot method requires.
-2. Start Pi Scan. Check that it shows the expected scan disk and exactly two cameras.
-3. Assign the cameras to the odd and even pages. If they are reversed, swap them before focusing. The assignments are saved by camera serial number.
-4. Adjust zoom and shutter speed if necessary. Test photographs do not consume page numbers, so this is the right time to experiment.
-5. Put two pages with plenty of printed detail against the platen and focus the cameras. Pi Scan autofocuses once and then locks focus for the scanning session.
-6. Enlarge and pan the previews to inspect focus. Beyond 1:1 magnification the application shows a window cut from the original pixels rather than enlarging a reduced preview.
-7. Put the book in position and press the pedal, Space, B, or C. Both cameras capture at once. Pi Scan publishes neither page unless both JPEGs are valid.
+2. Start Pi Scan if it is not open yet. Check that it shows two different cameras, and the number of the next pages that you expect: on a disk with earlier scans it continues after the last page.
+3. Assign the cameras to the odd and even pages. Test Even and Test Odd take a test photograph and show it above the buttons of that camera; `3` does so with both cameras at once. If the pages appear upside down and on the wrong side, the cameras are reversed: swap them before focusing, and the test photographs change sides with them. The assignments are saved by camera serial number.
+4. Adjust zoom and shutter speed if necessary. Below each page, `<` chooses the previous value and `>` the next one. Take another test photograph to see the result, and press `+` to judge it by its original pixels. The chosen values are saved when the next test photograph is taken, when a button of the bottom row is used, or when Pi Scan closes. Test photographs do not consume page numbers, so this is the right time to experiment.
+5. Put two pages with plenty of printed detail against the platen and focus the cameras. Pi Scan autofocuses once and then locks the focus, for this book and for the next ones.
+6. Take the first pair, then enlarge and pan the previews to inspect focus. An enlarged preview is a window cut from the original pixels rather than an enlarged small picture, and it stays enlarged for the following pairs until `-` or `0` is pressed.
+7. Put the book in position and press the pedal, Space, B, or C. Both cameras capture at once. Pi Scan publishes neither page unless both JPEGs are valid. When the screen shows `Page pair captured`, both pages are completely written to the scan disk.
 8. Turn the page while the images are being processed. Check the first few pairs carefully and keep checking at intervals, because a camera that has shifted is otherwise not discovered until the book is finished.
 9. Use Rescan if the previous pair is blurred, obstructed, or otherwise wrong. The old pair is kept unless its replacement is completely written.
-10. Select Finish when the book is done. Pi Scan waits for outstanding writes, synchronizes the disk, and ejects it. Do not remove the scan disk until the application says it is safe.
+10. Select Done, or press `5`, when the book is finished. Pi Scan writes everything to the scan disk, ejects it, and then shows that the disk can be removed. Do not pull the disk out before that message: a pair that is being taken at that moment is lost, and a computer may afterwards ask to check the disk for errors. The desktop may then show a notice that a drive was removed without ejecting; it can be ignored.
+11. For the next book insert a scan disk and select Begin scanning, or press Enter or `1`; then continue with step 2. The cameras stay set up, as [The Next Book](#the-next-book) describes. To go on with the same disk, take it out and insert it again. The same screen has buttons that turn off the cameras and close Pi Scan.
 
-Before every capture Pi Scan keeps a free-space reserve of 256 MiB. The hardware command's `--minimum-free-mib` option changes that value when a different reserve is appropriate. `--storage-timeout` makes the wait for a scan disk finite instead of indefinite, and `--no-gpio` disables the GPIO pedal when no switch is wired.
+Before every capture Pi Scan keeps a free-space reserve of 256 MiB. The hardware command's `--minimum-free-mib` option changes that value when a different reserve is appropriate. `--storage-timeout` makes the wait for a scan disk finite instead of indefinite, and `PI_SCAN_PEDAL=off` in `/etc/default/pi-scan`, or the option `--no-gpio`, disables the GPIO pedal and its warning when no switch is wired.
+
+### The Next Book
+
+The next book starts with the sides, zoom, shutter speed and focus that the cameras had for the last one. If its disk already has a `pi-scan.conf`, the values in that file are used instead. Prepare saves the values in use on the disk, so that the book can be continued with them after Pi Scan was closed.
+
+After Prepare the screen offers to keep the focus:
+
+* Keep focus, Enter, or `1` leads straight to the scanning screen.
+* Focus and lock, or `3`, focuses again. First put two pages with plenty of printed detail against the platen.
+
+A test photograph shows beforehand whether the pages will be sharp: it is taken with the focus of the last book, as long as the zoom stays the same.
+
+Keep focus is not offered when the zoom of a camera was changed, when a camera was switched off or disconnected, or when Pi Scan was started again. The cameras then have to be focused as for the first book.
 
 ### After Capture
 
@@ -168,51 +185,87 @@ Pi Scan controls capture only. The scan disk will contain alternating odd and ev
 
 ## Troubleshooting
 
-Pi Scan records both a readable error history and detailed machine-readable events on the scan disk. Start with `debug/error.log`; use `debug/events.jsonl` when that is not enough.
+Pi Scan records both a readable error history and detailed machine-readable events on the scan disk. Start with `debug/error.log`; use `debug/events.jsonl` when that is not enough. When a camera fails, the log and the screen also give the error text of `chdkptp` or `gphoto2`; `PI_SCAN_CAMERA_ERRORS=hide` in `/etc/default/pi-scan` keeps it off the screen.
 
 ### A Camera Is Missing
 
-Run `chdkptp -r -elist` as the same account that runs Pi Scan. Check that both cameras are powered on, CHDK has booted, and neither camera is waiting for its date and time to be set. Desktop photo importers can claim a PTP camera before `chdkptp` reaches it; close or disable them.
+Close Pi Scan and run `chdkptp -r -elist` as the same account that runs Pi Scan. Check that both cameras are powered on, CHDK has booted, and neither camera is waiting for its date and time to be set. Desktop photo importers can claim a PTP camera before `chdkptp` reaches it; [INSTALL.md](INSTALL.md) shows how to stop them.
 
 If the application says a camera has no serial number, inspect the `s=` field from `chdkptp`. Pi Scan cannot safely remember a camera by a temporary USB bus address.
 
+### A Camera Was Switched Off
+
+Switch the camera on again and wait until CHDK has started. Pi Scan finds it when a step needs it, and it keeps its side, zoom and shutter speed:
+
+* Before scanning, repeat the step that failed: the test photograph or Prepare.
+* During a book, select Recover. It focuses both cameras again, because a camera that was off has lost its focus. [Capture Failure](#capture-failure) describes this.
+
+While the camera is not connected or still starting, the screen shows `camera not found` and stays where it is. Repeat the step when the camera is ready. Only the two cameras that were found at the start are accepted: to go on with another camera, close Pi Scan and start it again.
+
 ### Capture Failure
 
-If either camera returns an empty or invalid photograph, neither half of the pair is added to the book. Acknowledge the error, recover the cameras if requested, refocus, and try the pair again. Repeated failures usually call for power-cycling the affected camera and checking its USB cable.
+If either camera returns an empty or invalid photograph, or does not answer, neither half of the pair is added to the book. The screen then offers two ways to go on:
 
-CHDK cameras sound their failure tone when possible. The recovery screen can also save the camera ROM log under `debug/` on the scan disk.
+* Continue, Enter, or `1` returns to the scanning screen and leaves the cameras as they are. Try the pair again.
+* Recover, or X, searches for both cameras again, prepares them, and focuses them. Use it after a camera was switched off or disconnected. First switch the camera on, wait until CHDK has started, and put two pages with plenty of printed detail against the platen. The book goes on at the same page, with the same sides, zoom and shutter speed.
+
+When the focusing failed, or when a camera that is connected could not be prepared, only Recover is available, also with Enter or `1`.
+
+Repeated failures usually call for power-cycling the affected camera and checking its USB cable.
+
+CHDK cameras sound their failure tone when possible. The recovery screen can also save the camera ROM log under `debug/` on the scan disk. If the camera stopped by itself, first switch it on again.
 
 ### The Scan Disk Is Missing
 
 Only one removable USB filesystem may be attached. Remove spare card readers and USB disks. Pi Scan will not use a volume that contains the running system, even if Linux labels that volume removable.
 
-If mounting asks for an administrator password, the scanner account does not have the required UDisks authorization. Do not solve this by running Pi Scan as root. Follow the UDisks notes in [deploy/README.md](deploy/README.md).
+If mounting is refused, the scanner account does not have the required UDisks authorization. That is the case when Pi Scan was started outside the desktop session, for instance over SSH. Do not solve this by running Pi Scan as root. Follow the UDisks notes in [deploy/README.md](deploy/README.md).
 
-### Finish Cannot Eject the Disk
+### The Disk Was Pulled Out or Exchanged
 
-Wait a moment and try Finish again. Large writes may still be reaching the device. Pi Scan retries normal ejection before attempting a forced unmount. If that also fails, the interface stays open rather than reporting that removal is safe.
+Page pairs that the screen has reported stay complete, also when the disk is pulled out or the power fails. A pair that was being taken at that moment is not added to the book.
 
-### The Service Runs but No Window Appears
+Without the disk the next step fails with the message that the storage is not inserted. Insert the same disk again, select Continue if the screen shows that button, and repeat the step. The book goes on where it was.
 
-Check the service log:
+If another disk is in its place, Pi Scan writes nothing to it and shows the message `This is not the storage that Pi Scan began with`. There are two ways to go on:
+
+* To use the other disk, select Begin scanning, or press Enter or `1`. Its own page numbers apply, and its own settings if it has them.
+* To go on with the first disk, exchange the two again and then select Begin scanning. The page numbers continue after its last page.
+
+Either way select Prepare again. The focus can be kept, as for [the next book](#the-next-book). When Pi Scan is closed instead, it does not eject the other disk.
+
+### The Disk Cannot Be Ejected
+
+Pi Scan retries normal ejection for a minute before attempting a forced unmount, since large writes may still be reaching the device. If that also fails, the screen shows `Finish failed` with the reason, and the interface stays open rather than reporting that removal is safe. Close every other program that uses the disk and select Done again.
+
+### No Window Appears
+
+Start Pi Scan from a terminal on the desktop, where it shows its messages:
 
 ```sh
-journalctl -u pi-scan.service -f
+gio launch ~/.local/share/applications/pi-scan.desktop
 ```
 
-Then check the desktop session with `echo $XDG_SESSION_TYPE`. The service is configured for X11, so any other result means the deployment does not match the session; see [deploy/README.md](deploy/README.md).
+A wrong value in `/etc/default/pi-scan` is named there. The newest file in `~/.kivy/logs` is the log of the last start.
 
 ### Pi Scan Stops Unexpectedly
 
-Keep the scan disk inserted and copy `debug/error.log` and `debug/events.jsonl` before starting over. Existing published page pairs remain intact. Temporary or recovery files are also retained when deleting them would risk losing the only copy of an image.
+Keep the scan disk inserted and copy `debug/error.log` and `debug/events.jsonl` before starting over. Existing published page pairs remain intact. Temporary or recovery files are also retained when deleting them would risk losing the only copy of an image. They are in hidden folders named `images/.pi-scan-capture-...`; after an interrupted rescan the folder `backups` in one of these can hold the old pages. Once the pages of the book are complete, these folders can be deleted.
 
 ## Updating
 
-An update can be installed normally with `pip`, as described in [INSTALL.md](INSTALL.md). Pi Scan can also offer an update wheel placed on the scan disk in a file named `pi-scan-update-<major>.<minor>.archive`. The archive must contain exactly one Pi Scan wheel whose version agrees with the archive name.
+To update a scanner, run the installer of the new release over the old one, as described in [INSTALL.md](INSTALL.md); the settings are kept. Pi Scan can also offer an update wheel placed on the scan disk in a file named `pi-scan-update-<major>.<minor>.archive`. The archive must contain exactly one Pi Scan wheel whose version agrees with the archive name. After the installation Pi Scan ejects the disk and closes; the next start runs the new version.
 
 Installing an update from removable media runs code from that media. Pi Scan therefore never installs it silently. Only accept an update from a source you trust.
 
 ## Version Notes
+
+### 2.1.0
+
+* Corrected the commands to CHDK cameras, which 2.0.0 found but could not prepare
+* Restored more of the 1.5 workflow: large previews, test photographs, and camera settings and focus that stay for the next book
+* Pages complete on the scan disk before they are reported, and nothing written to an exchanged disk
+* Start from the desktop, and settings for the pedal and for camera error texts
 
 ### 2.0.0
 

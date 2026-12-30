@@ -14,10 +14,20 @@ class GphotoCamera:
     def __init__(self, device: GphotoDevice, transport: GphotoTransport) -> None:
         self.device = device
         self.transport = transport
+        self._focus_confirmed = False
 
     @property
     def identity(self) -> CameraIdentity:
         return self.device.identity
+
+    @property
+    def holds_focus(self) -> bool:
+        """Whether the operator has confirmed the focus, which the camera keeps itself."""
+        return self._focus_confirmed
+
+    def continue_from(self, earlier: object) -> None:
+        if isinstance(earlier, GphotoCamera) and earlier.device == self.device:
+            self._focus_confirmed = earlier._focus_confirmed
 
     def probe(self) -> None:
         self.transport.run([self._port_argument, "--summary"])
@@ -28,7 +38,9 @@ class GphotoCamera:
 
     def autofocus_and_lock(self) -> None:
         # Many gPhoto cameras cannot retain a remote focus lock. Capture performs AF.
+        self._focus_confirmed = False
         self.probe()
+        self._focus_confirmed = True
 
     def capture(self, destination_base: Path) -> Sequence[Path]:
         destination_base.parent.mkdir(parents=True, exist_ok=True)

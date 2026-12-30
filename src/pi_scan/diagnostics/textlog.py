@@ -35,8 +35,12 @@ class TextEventLog:
 def _describe(event: ApplicationEvent) -> str:
     error = event.details.get("error")
     if isinstance(error, str) and error:
+        parts = [error]
         failures = event.details.get("camera_failures")
         if isinstance(failures, dict) and failures:
-            return f"{error}; {json.dumps(failures, ensure_ascii=False, sort_keys=True)}"
-        return error
+            parts.append(json.dumps(failures, ensure_ascii=False, sort_keys=True))
+        output = event.details.get("program_output")
+        if isinstance(output, str) and output:
+            parts.append(output)
+        return "; ".join(parts)
     return ""

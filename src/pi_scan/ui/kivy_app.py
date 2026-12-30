@@ -4,7 +4,7 @@ import argparse
 import math
 import os
 from collections.abc import Sequence
-from concurrent.futures import Future
+from contextlib import suppress
 from pathlib import Path
 
 from pi_scan import __version__
@@ -15,12 +15,18 @@ from pi_scan.commands import (
     ApplicationCommandRunner,
     CommandInProgress,
 )
-from pi_scan.domain.configuration import LEGACY_SHUTTER_SEQUENCE, LEGACY_ZOOM_SEQUENCE
 from pi_scan.events import ApplicationEvent, EventKind
 from pi_scan.hardware import GpioZeroPedal, Pedal, PedalUnavailable
 from pi_scan.input import InputController
 from pi_scan.simulator import create_simulator
 from pi_scan.storage import LinuxRemovableStorage
+from pi_scan.ui.display_profiles import AUTOMATIC as DISPLAY_AUTOMATIC
+from pi_scan.ui.display_profiles import PROFILES as DISPLAY_PROFILES
+from pi_scan.ui.display_profiles import (
+    DisplayUnavailable,
+    apply_display_profile,
+    select_display_profile,
+)
 from pi_scan.ui.input_profiles import (
     DEFAULT_PROFILE,
     PROFILES,
@@ -29,13 +35,12 @@ from pi_scan.ui.input_profiles import (
 )
 from pi_scan.viewmodel import ScannerViewModel, UiEventBridge, UiScreen
 
+CAMERA_ERRORS = {"show": True, "hide": False}
+PEDAL = {"on": True, "off": False}
+
 
 class KivyUnavailableError(RuntimeError):
     """The optional Kivy UI dependency is not installed."""
-
-
-def _future_succeeded(future: Future[object]) -> bool:
-    return not future.cancelled() and future.exception() is None
 
 
 def _non_negative(value: str) -> int:
@@ -52,6 +57,32 @@ def _non_negative_finite(value: str) -> float:
     return parsed
 
 
+def select_camera_errors(name: str | None) -> bool:
+    """Whether the screen shows the words of the camera program behind a failure."""
+    return _choice("camera errors", CAMERA_ERRORS, name or "show")
+
+
+def select_pedal(name: str | None) -> bool:
+    """Whether a pedal on GPIO21 is used."""
+    return _choice("pedal", PEDAL, name or "on")
+
+
+def _choice(setting: str, values: dict[str, bool], name: str) -> bool:
+    try:
+        return values[name]
+    except KeyError:
+        known = ", ".join(sorted(values))
+        raise ValueError(f"unknown {setting} setting {name!r}; expected one of {known}") from None
+
+
+def setting_text(setting: str, value: str) -> str:
+    """A value of zoom or shutter as the screen shows it."""
+    if setting == "shutter":
+        return f"{value} s"
+    # The values "Min Zoom" and "Max Zoom" name the setting themselves.
+    return value if "Zoom" in value else f"Zoom {value}"
+
+
 def create_app(
     output: Path,
     *,
@@ -61,9 +92,14 @@ def create_app(
     storage_timeout: float | None = None,
     minimum_free_bytes: int = 256 * 1024 * 1024,
     input_profile: str | None = None,
+    display_profile: str | None = None,
+    show_program_output: bool = True,
 ):
     """Create, but do not run, a simulator or physical Kivy application."""
     profile = select_profile(input_profile)
+    apply_display_profile(select_display_profile(display_profile, os.environ), os.environ)
+    # Kivy reads the command line as well, and would refuse the options of Pi Scan.
+    os.environ["KIVY_NO_ARGS"] = "1"
     try:
         # Input providers must be configured before Kivy creates its window.
         from kivy.config import Config
@@ -73,11 +109,12 @@ def create_app(
         from kivy.app import App
         from kivy.clock import Clock
         from kivy.core.window import Window
-        from kivy.graphics.transformation import Matrix
+        from kivy.metrics import dp
         from kivy.uix.boxlayout import BoxLayout
         from kivy.uix.button import Button
         from kivy.uix.image import Image
         from kivy.uix.label import Label
+        from kivy.uix.relativelayout import RelativeLayout
         from kivy.uix.scatterlayout import ScatterLayout
         from kivy.uix.screenmanager import Screen, ScreenManager
     except ModuleNotFoundError as error:
@@ -102,7 +139,7 @@ def create_app(
     else:
         application = create_simulator(output, event_sink=bridge)
     runner = ApplicationCommandRunner(application)
-    view_model = ScannerViewModel(runner, bridge)
+    view_model = ScannerViewModel(runner, bridge, show_program_output=show_program_output)
     input_controller = InputController()
 
     class PiScanKivyApp(App):
@@ -112,18 +149,43 @@ def create_app(
             root = BoxLayout(orientation="vertical", padding=16, spacing=8)
             mode = "appliance" if hardware else "simulator"
             self.status = Label(text=f"Pi Scan {mode}", size_hint_y=0.4)
+            # A message wider than the window continues on the next line. The label is as high
+            # as its text, up to its share of the window, and the screen below it has the rest.
+            self.status.bind(
+                width=lambda label, width: setattr(label, "text_size", (width, None)),
+                texture_size=lambda label, size: setattr(label, "size_hint_max_y", size[1]),
+            )
             root.add_widget(self.status)
             self.buttons = {}
-            self.setting_buttons = {}
-            self.last_viewport = view_model.state.viewport
+            self.step_buttons = {}
+            self.setting_labels = {}
+            self.test_buttons = {}
+            self.pages = {}
+            self.shown_pictures = {}
+            self.preview_places = {}
             self.detail_key = None
             self.manager = ScreenManager()
-            self.manager.add_widget(self._make_screen(UiScreen.START, "Starting Pi Scan…", ()))
+            self.manager.add_widget(self._make_screen(UiScreen.START, "Starting Pi Scan...", ()))
             self.manager.add_widget(
                 self._make_screen(
                     UiScreen.STORAGE,
                     "Insert exactly one removable storage device.",
                     (),
+                )
+            )
+            self.manager.add_widget(
+                self._make_screen(
+                    UiScreen.STORAGE_EXCHANGED,
+                    "This is not the storage that Pi Scan began with. Nothing was written to it.\n"
+                    "Select Begin scanning to use it with its own page numbers and settings.",
+                    (("Begin scanning", ApplicationCommand.INITIALIZE),),
+                )
+            )
+            self.manager.add_widget(
+                self._make_screen(
+                    UiScreen.START_FAILED,
+                    "Pi Scan could not start. Correct the problem named above, then try again.",
+                    (("Try again", ApplicationCommand.INITIALIZE),),
                 )
             )
             self.manager.add_widget(self._make_preparation_screen())
@@ -137,18 +199,36 @@ def create_app(
                     ),
                 )
             )
+            self.manager.add_widget(
+                self._make_screen(
+                    UiScreen.FOCUS_CHOICE,
+                    "The cameras are still focused from the last book. Keep that focus,\n"
+                    "or place text pages against the platen and focus again.",
+                    (
+                        ("Keep focus", ApplicationCommand.KEEP_FOCUS),
+                        ("Focus and lock", ApplicationCommand.FOCUS),
+                        ("Swap cameras", ApplicationCommand.SWAP_CAMERAS),
+                    ),
+                )
+            )
             self.manager.add_widget(self._make_capture_screen())
             self.manager.add_widget(
                 self._make_screen(
                     UiScreen.COMPLETE,
-                    "Scans are synchronized. Storage can now be removed safely.",
-                    (("Turn off cameras", ApplicationCommand.TURN_OFF_CAMERAS),),
+                    "Scans are synchronized. Storage can now be removed safely.\n"
+                    "For the next book insert removable storage and select Begin scanning.",
+                    (
+                        ("Begin scanning", ApplicationCommand.INITIALIZE),
+                        ("Turn off cameras", ApplicationCommand.TURN_OFF_CAMERAS),
+                    ),
+                    closable=True,
                 )
             )
             self.manager.add_widget(
                 self._make_screen(
                     UiScreen.ERROR,
-                    "A camera operation failed. Reconnect cameras and recover.",
+                    "A camera operation failed. Switch on or reconnect cameras, place text pages\n"
+                    "against the platen, and recover. Both cameras are then focused again.",
                     (
                         ("Continue", ApplicationCommand.DISMISS_FAILURE),
                         ("Save CHDK debug logs", ApplicationCommand.SAVE_DEBUG_LOGS),
@@ -157,9 +237,9 @@ def create_app(
                 )
             )
             root.add_widget(self.manager)
-            Window.bind(on_key_down=self.on_key_down)
+            Window.bind(on_key_down=self.on_key_down, on_key_up=self.on_key_up)
             Clock.schedule_interval(self.refresh, 0.05)
-            Clock.schedule_once(lambda _delay: self.dispatch(ApplicationCommand.INITIALIZE), 0)
+            Clock.schedule_once(lambda _delay: self.run_command(ApplicationCommand.INITIALIZE), 0)
             if hardware and enable_gpio:
                 try:
                     self.pedal = GpioZeroPedal(self._on_pedal_level)
@@ -179,143 +259,136 @@ def create_app(
             if input_controller.handle_pedal_level(level, view_model):
                 Clock.schedule_once(self.refresh, 0)
 
-        def _make_screen(self, screen, instructions, actions):
+        def _make_screen(self, screen, instructions, actions, *, closable=False):
             widget = Screen(name=screen.value)
             layout = BoxLayout(orientation="vertical", spacing=8)
             layout.add_widget(Label(text=instructions))
             for label, command in actions:
                 layout.add_widget(self._button(label, command))
+            if closable:
+                close = Button(text="Close Pi Scan")
+                close.bind(on_release=lambda _button: self.stop())
+                layout.add_widget(close)
             widget.add_widget(layout)
             return widget
 
         def _make_capture_screen(self):
             widget = Screen(name=UiScreen.CAPTURE.value)
             layout = BoxLayout(orientation="vertical", spacing=8)
-            previews = BoxLayout(orientation="horizontal", spacing=8)
-            self.even_scatter, self.even_preview = self._preview_pane(ScatterLayout, Image)
-            self.odd_scatter, self.odd_preview = self._preview_pane(ScatterLayout, Image)
-            previews.add_widget(self.even_scatter)
-            previews.add_widget(self.odd_scatter)
-            layout.add_widget(previews)
-            layout.add_widget(self._button("Capture", ApplicationCommand.CAPTURE))
-            layout.add_widget(self._button("Rescan", ApplicationCommand.RESCAN))
-            done = Button(text="Done")
-            done.bind(on_release=lambda _button: self.finish())
-            layout.add_widget(done)
-            self.buttons.setdefault(ApplicationCommand.FINISH, []).append(done)
+            layout.add_widget(self._page_row(UiScreen.CAPTURE))
+            layout.add_widget(
+                self._command_row(
+                    ("Rescan", ApplicationCommand.RESCAN),
+                    ("Capture", ApplicationCommand.CAPTURE),
+                    ("Done", ApplicationCommand.FINISH),
+                )
+            )
             widget.add_widget(layout)
             return widget
 
         def _make_preparation_screen(self):
             widget = Screen(name=UiScreen.PREPARATION.value)
             layout = BoxLayout(orientation="vertical", spacing=8)
-            layout.add_widget(Label(text="Configure CHDK cameras, then prepare both cameras."))
-            previews = BoxLayout(orientation="horizontal", spacing=8)
-            self.even_test_preview = Image(allow_stretch=True, keep_ratio=True)
-            self.odd_test_preview = Image(allow_stretch=True, keep_ratio=True)
-            previews.add_widget(self.even_test_preview)
-            previews.add_widget(self.odd_test_preview)
-            layout.add_widget(previews)
-            for side in ("even", "odd"):
-                row = BoxLayout(orientation="horizontal", spacing=8)
-                for setting in ("zoom", "shutter"):
-                    button = Button()
-                    button.bind(
-                        on_release=lambda _button, selected_side=side, selected_setting=setting: (
-                            self.cycle_setting(selected_side, selected_setting)
-                        )
-                    )
-                    self.setting_buttons[(side, setting)] = button
-                    row.add_widget(button)
-                test_button = Button(text=f"Test {side.title()}")
-                test_button.bind(
-                    on_release=lambda _button, selected_side=side: self.test_capture(selected_side)
+            layout.add_widget(
+                Label(
+                    text="Configure CHDK cameras, then prepare both cameras.",
+                    size_hint_y=None,
+                    height=dp(26),
                 )
-                self.setting_buttons[(side, "test")] = test_button
-                row.add_widget(test_button)
-                layout.add_widget(row)
-            layout.add_widget(self._button("Prepare", ApplicationCommand.PREPARE))
-            layout.add_widget(self._button("Swap cameras", ApplicationCommand.SWAP_CAMERAS))
-            layout.add_widget(self._button("Turn off cameras", ApplicationCommand.TURN_OFF_CAMERAS))
-            update = Button(text="Install update from media")
-            update.bind(on_release=lambda _button: self.apply_update())
-            layout.add_widget(update)
-            self.buttons.setdefault(ApplicationCommand.APPLY_UPDATE, []).append(update)
+            )
+            layout.add_widget(self._page_row(UiScreen.PREPARATION, self._camera_row))
+            layout.add_widget(
+                self._command_row(
+                    ("Swap cameras", ApplicationCommand.SWAP_CAMERAS),
+                    ("Turn off cameras", ApplicationCommand.TURN_OFF_CAMERAS),
+                    ("Install update from media", ApplicationCommand.APPLY_UPDATE),
+                    ("Prepare", ApplicationCommand.PREPARE),
+                )
+            )
             widget.add_widget(layout)
             return widget
 
+        def _page_row(self, screen, controls=None):
+            """The even and the odd page side by side, each above the controls of its camera."""
+            row = BoxLayout(orientation="horizontal", spacing=8)
+            self.pages[screen] = []
+            for side in ("even", "odd"):
+                scatter, picture = self._preview_pane(ScatterLayout, Image)
+                self.pages[screen].append((scatter, picture))
+                pane = RelativeLayout()
+                pane.add_widget(scatter)
+                page = BoxLayout(orientation="vertical", spacing=8)
+                page.add_widget(pane)
+                if controls is not None:
+                    page.add_widget(controls(side))
+                row.add_widget(page)
+            return row
+
+        def _camera_row(self, side):
+            """The settings of one camera and its test shot."""
+            row = BoxLayout(spacing=8, size_hint_y=0.13, size_hint_min_y=dp(48))
+            # On a small screen "Min Zoom" needs all of its width, and "1/250 s" needs less.
+            for setting, width in (("zoom", 0.95), ("shutter", 0.7)):
+                choice = BoxLayout(spacing=2, size_hint_x=width + 2 * 0.45)
+                choice.add_widget(self._step_button("<", side, setting, -1))
+                value = Label(size_hint_x=width)
+                self.setting_labels[(side, setting)] = value
+                choice.add_widget(value)
+                choice.add_widget(self._step_button(">", side, setting, 1))
+                row.add_widget(choice)
+            test_button = Button(text=f"Test {side.title()}")
+            test_button.bind(on_release=lambda _button: self.test_capture(side))
+            self.test_buttons[side] = test_button
+            row.add_widget(test_button)
+            return row
+
+        def _step_button(self, text, side, setting, step):
+            button = Button(text=text, size_hint_x=0.45)
+            button.bind(on_release=lambda _button: self.step_setting(side, setting, step))
+            self.step_buttons[(side, setting, step)] = button
+            return button
+
+        def _command_row(self, *actions):
+            # The pages above the row get the height that it leaves. On a small screen the
+            # buttons remain high enough for a finger.
+            row = BoxLayout(spacing=8, size_hint_y=0.16, size_hint_min_y=dp(56))
+            for label, command in actions:
+                row.add_widget(self._button(label, command))
+            return row
+
         @staticmethod
-        def _preview_pane(scatter_type, image_type):
-            scatter = scatter_type(do_rotation=False, scale_min=0.5, scale_max=5.0)
-            image = image_type(allow_stretch=True, keep_ratio=True)
+        def _picture_place(image_type):
+            # Kivy draws an image without a picture as a white area.
+            return image_type(allow_stretch=True, keep_ratio=True, nocache=True, opacity=0)
+
+        def _preview_pane(self, scatter_type, image_type):
+            # The keys scale a preview. A scatter that follows a touch would leave its
+            # place, and the first of the row would change places with the other one.
+            scatter = scatter_type(do_rotation=False, do_scale=False, do_translation=False)
+            image = self._picture_place(image_type)
             scatter.add_widget(image)
             return scatter, image
 
         def _button(self, label, command):
             button = Button(text=label)
-            button.bind(on_release=lambda _button, selected=command: self.dispatch(selected))
+            button.bind(on_release=lambda _button, selected=command: self.run_command(selected))
             self.buttons.setdefault(command, []).append(button)
             return button
 
-        def dispatch(self, command):
+        def run_command(self, command):
             try:
                 view_model.dispatch(command)
             except CommandInProgress:
                 return
             self.refresh(0)
 
-        def finish(self):
-            try:
-                future = view_model.dispatch(ApplicationCommand.FINISH)
-            except CommandInProgress:
-                return
-            future.add_done_callback(self._finish_completed)
-            self.refresh(0)
-
-        def _finish_completed(self, future):
-            if _future_succeeded(future):
-                Clock.schedule_once(lambda _delay: self.stop(), 0)
-            else:
-                Clock.schedule_once(self.refresh, 0)
-
-        def apply_update(self):
-            """Install an update from the media, then stop so the service restarts."""
-            try:
-                future = view_model.dispatch(ApplicationCommand.APPLY_UPDATE)
-            except CommandInProgress:
-                return
-            future.add_done_callback(self._update_completed)
-            self.refresh(0)
-
-        def _update_completed(self, future):
-            if _future_succeeded(future):
-                Clock.schedule_once(lambda _delay: self.stop(), 0)
-            else:
-                Clock.schedule_once(self.refresh, 0)
-
-        def cycle_setting(self, side, setting):
-            state = view_model.state
-            identifier = getattr(state, f"{side}_camera")
-            backend = getattr(state, f"{side}_backend")
-            if identifier is None or backend != "chdk" or state.busy:
-                return
-            sequence = LEGACY_ZOOM_SEQUENCE if setting == "zoom" else LEGACY_SHUTTER_SEQUENCE
-            current = getattr(state, f"{side}_{setting}")
-            selected = sequence[(sequence.index(current) + 1) % len(sequence)]
-            try:
-                view_model.configure_camera(
-                    identifier,
-                    **{setting: selected},
-                )
-            except CommandInProgress:
-                return
-            self.refresh(0)
+        def step_setting(self, side, setting, step):
+            if view_model.step_setting(side, setting, step):
+                self.refresh(0)
 
         def test_capture(self, side):
-            state = view_model.state
-            identifier = getattr(state, f"{side}_camera")
-            backend = getattr(state, f"{side}_backend")
-            if identifier is None or backend != "chdk" or state.busy:
+            identifier = view_model.state.adjustable_camera(side)
+            if identifier is None or view_model.state.busy:
                 return
             try:
                 view_model.test_capture(identifier)
@@ -325,44 +398,30 @@ def create_app(
 
         def refresh(self, _delay):
             state = view_model.poll()
+            if state.closing:
+                self.stop()
+                return
             self.manager.current = state.screen.value
             camera_text = f"Even: {state.even_camera or '-'}    Odd: {state.odd_camera or '-'}"
-            page_text = f"Next pages: {state.next_even_page}, {state.next_even_page + 1}"
+            page = state.next_even_page
+            page_text = "" if page is None else f"\nNext pages: {page}, {page + 1}"
             error_text = f"\nError: {state.error}" if state.error else ""
             warning_text = f"\nWarning: {state.warning}" if state.warning else ""
-            self.status.text = (
-                f"{state.status}\n{camera_text}\n{page_text}{warning_text}{error_text}"
-            )
-            zoomed = state.viewport.scale > 1.0 and state.last_even_page is not None
-            self._request_detail(state, zoomed)
-            # Past 1:1 the fitted preview cannot answer whether the page is sharp,
-            # so the unscaled crop replaces it and panning moves the crop window.
-            showing_detail = zoomed and state.even_detail is not None
-            sources = (
-                (self.even_preview, state.even_detail if showing_detail else state.even_preview),
-                (self.odd_preview, state.odd_detail if showing_detail else state.odd_preview),
-            )
-            for widget, source in sources:
-                widget.allow_stretch = not showing_detail
-                self._set_preview(widget, source)
-            self._set_preview(self.even_test_preview, state.even_test_preview)
-            self._set_preview(self.odd_test_preview, state.odd_test_preview)
-            scale = 1.0 if showing_detail else state.viewport.scale
-            self.even_scatter.scale = scale
-            self.odd_scatter.scale = scale
-            if not showing_detail:
-                delta_x = state.viewport.offset_x - self.last_viewport.offset_x
-                delta_y = state.viewport.offset_y - self.last_viewport.offset_y
-                for scatter in (self.even_scatter, self.odd_scatter):
-                    scatter.apply_transform(
-                        Matrix().translate(delta_x * scatter.width, delta_y * scatter.height, 0)
-                    )
-            self.last_viewport = state.viewport
+            self.status.text = f"{state.status}\n{camera_text}{page_text}{warning_text}{error_text}"
+            self._request_detail(state)
+            for screen, places in self.pages.items():
+                view = state.page_view(screen)
+                for (scatter, widget), picture in zip(places, (view.even, view.odd), strict=True):
+                    widget.allow_stretch = not view.unscaled
+                    self._show_picture(widget, picture)
+                    self._place_preview(scatter, view.scale)
             controls = {
+                ApplicationCommand.INITIALIZE: state.can_initialize,
                 ApplicationCommand.TURN_OFF_CAMERAS: state.can_turn_off_cameras,
                 ApplicationCommand.APPLY_UPDATE: state.can_apply_update,
                 ApplicationCommand.PREPARE: state.can_prepare,
                 ApplicationCommand.SWAP_CAMERAS: state.can_swap,
+                ApplicationCommand.KEEP_FOCUS: state.can_keep_focus,
                 ApplicationCommand.FOCUS: state.can_focus,
                 ApplicationCommand.CAPTURE: state.can_capture,
                 ApplicationCommand.RESCAN: state.can_rescan,
@@ -374,39 +433,60 @@ def create_app(
             for command, enabled in controls.items():
                 for button in self.buttons.get(command, ()):
                     button.disabled = state.busy or not enabled
-            for (side, setting), button in self.setting_buttons.items():
-                backend = getattr(state, f"{side}_backend")
-                if setting != "test":
-                    value = getattr(state, f"{side}_{setting}")
-                    button.text = f"{side.title()} {setting.title()}: {value}"
-                button.disabled = state.busy or not state.can_prepare or backend != "chdk"
+            for (side, setting), label in self.setting_labels.items():
+                label.text = setting_text(setting, getattr(state, f"{side}_{setting}"))
+                label.disabled = state.adjustable_camera(side) is None
+            for choice, button in self.step_buttons.items():
+                button.disabled = state.setting_after(*choice) is None
+            for side, button in self.test_buttons.items():
+                button.disabled = state.busy or state.adjustable_camera(side) is None
 
-        def _request_detail(self, state, zoomed):
-            if not zoomed:
+        def _place_preview(self, scatter, scale):
+            pane = scatter.parent
+            # The pane is smaller while the message above it takes another line.
+            wanted = (scale, tuple(pane.size), tuple(scatter.size))
+            if self.preview_places.get(scatter) == wanted:
+                return
+            self.preview_places[scatter] = wanted
+            scatter.scale = scale
+            scatter.center = (pane.width * 0.5, pane.height * 0.5)
+
+        def _request_detail(self, state):
+            if not state.enlarged:
                 self.detail_key = None
                 return
-            key = (round(state.viewport.offset_x, 2), round(state.viewport.offset_y, 2))
+            scatter, _picture = self.pages[state.screen][0]
+            place = (round(scatter.width), round(scatter.height))
+            window = (round(state.viewport.offset_x, 2), round(state.viewport.offset_y, 2), place)
+            key = (state.pictures(state.screen), window)
             if key == self.detail_key or state.busy:
                 return
             try:
-                view_model.request_detail(*key)
+                view_model.request_detail(*window)
             except (CommandInProgress, RuntimeError):
                 return
             self.detail_key = key
 
         def on_key_down(self, _window, keycode, _scancode, codepoint, _modifiers):
-            key_names = {273: "up", 274: "down", 275: "right", 276: "left"}
-            key = codepoint or key_names.get(keycode, "")
-            handled = input_controller.handle_key(key, view_model)
+            handled = input_controller.press_key(keycode, codepoint, view_model)
             if handled:
                 self.refresh(0)
             return handled
 
-        @staticmethod
-        def _set_preview(widget, source):
-            if source and widget.source != source:
-                widget.source = source
-                widget.reload()
+        def on_key_up(self, _window, keycode, _scancode):
+            input_controller.release_key(keycode)
+
+        def _show_picture(self, widget, picture):
+            if self.shown_pictures.get(widget) == picture:
+                return
+            self.shown_pictures[widget] = picture
+            # Kivy loads a file when the name changes, and the name can be the same.
+            widget.source = ""
+            widget.opacity = 0
+            if picture is not None:
+                widget.source = picture.path
+                # The file cannot be read when the scan disk is out by now.
+                widget.opacity = 0 if widget.texture is None else 1
 
         def on_stop(self):
             if self.pedal is not None:
@@ -414,6 +494,10 @@ def create_app(
             if hardware_application is not None:
                 hardware_application.cancel_startup()
             runner.shutdown(wait=True)
+            view_model.poll()
+            # The application reports a failure itself, and the scan disk still has to be ejected.
+            with suppress(Exception):
+                view_model.save_settings()
             if hardware_application is not None:
                 hardware_application.close()
 
@@ -445,6 +529,15 @@ def build_parser() -> argparse.ArgumentParser:
         help="seconds to wait for exactly one removable volume (default: wait forever)",
     )
     parser.add_argument(
+        "--display",
+        choices=[*sorted(DISPLAY_PROFILES), DISPLAY_AUTOMATIC],
+        default=None,
+        help=(
+            "display server the scanner account's session runs "
+            "(default: taken from XDG_SESSION_TYPE, falling back to x11)"
+        ),
+    )
+    parser.add_argument(
         "--input",
         choices=sorted(PROFILES),
         default=None,
@@ -452,6 +545,12 @@ def build_parser() -> argparse.ArgumentParser:
             "input hardware profile, as the two Pi Scan 1.5 images chose it "
             f"(default: {DEFAULT_PROFILE})"
         ),
+    )
+    parser.add_argument(
+        "--camera-errors",
+        choices=sorted(CAMERA_ERRORS),
+        default=None,
+        help="whether the screen shows the error text of the camera program (default: show)",
     )
     parser.add_argument(
         "--minimum-free-mib",
@@ -467,17 +566,21 @@ def main(argv: Sequence[str] | None = None) -> int:
     # 1.5 fixed the input hardware when the card was written. The environment
     # file is where that choice is now recorded; the flag overrides it.
     selected_input = arguments.input or os.environ.get("PI_SCAN_INPUT") or None
+    selected_display = arguments.display or os.environ.get("PI_SCAN_DISPLAY") or None
+    selected_errors = arguments.camera_errors or os.environ.get("PI_SCAN_CAMERA_ERRORS")
     try:
         app = create_app(
             arguments.output,
             hardware=arguments.hardware,
             include_gphoto=not arguments.no_gphoto,
-            enable_gpio=not arguments.no_gpio,
+            enable_gpio=select_pedal(os.environ.get("PI_SCAN_PEDAL")) and not arguments.no_gpio,
             storage_timeout=arguments.storage_timeout,
             minimum_free_bytes=arguments.minimum_free_mib * 1024 * 1024,
             input_profile=selected_input,
+            display_profile=selected_display,
+            show_program_output=select_camera_errors(selected_errors),
         )
-    except (KivyUnavailableError, ValueError, RuntimeError) as error:
+    except (KivyUnavailableError, DisplayUnavailable, ValueError, RuntimeError) as error:
         print(error)
         return 2
     app.run()

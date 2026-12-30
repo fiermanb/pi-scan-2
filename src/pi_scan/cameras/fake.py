@@ -58,6 +58,15 @@ class SimulatedCamera(FakeCamera):
         self.prepared = False
         self.focus_locked = False
 
+    @property
+    def holds_focus(self) -> bool:
+        return self.focus_locked
+
+    def continue_from(self, earlier: object) -> None:
+        if isinstance(earlier, SimulatedCamera):
+            self.prepared = earlier.prepared
+            self.focus_locked = earlier.focus_locked
+
     def probe(self) -> None:
         self._wait()
         if not self.connected:

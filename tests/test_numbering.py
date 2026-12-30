@@ -3,7 +3,7 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
 
-from pi_scan.domain.numbering import next_even_page, page_filename
+from pi_scan.domain.numbering import is_taken, next_even_page, page_filename
 
 
 class NumberingTests(TestCase):
@@ -43,6 +43,17 @@ class NumberingTests(TestCase):
 
             with patch.object(Path, "is_symlink", selected_path_is_symlink):
                 self.assertEqual(next_even_page(images), 4)
+
+    def test_a_number_is_taken_by_any_kind_of_picture(self) -> None:
+        with TemporaryDirectory() as directory:
+            images = Path(directory)
+            (images / "0002.jpg").touch()
+            (images / "0003.dng").touch()
+            (images / "0004.txt").touch()
+            (images / "0005.jpg").mkdir()
+            taken = [page for page in range(7) if is_taken(images, page)]
+            self.assertEqual(taken, [2, 3])
+            self.assertFalse(is_taken(images / "absent", 2))
 
     def test_filename_retains_legacy_padding(self) -> None:
         self.assertEqual(page_filename(7), "0007.jpg")

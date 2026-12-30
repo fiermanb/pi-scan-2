@@ -35,7 +35,7 @@ jobs:
       - name: Verify source distribution contents
         run: |
           tar -tzf dist/*.tar.gz | grep -q '/deploy/install.sh$'
-          tar -tzf dist/*.tar.gz | grep -q '/deploy/pi-scan.service$'
+          tar -tzf dist/*.tar.gz | grep -q '/deploy/pi-scan.desktop$'
           tar -tzf dist/*.tar.gz | grep -q '/MIGRATION.md$'
           tar -tzf dist/*.tar.gz | grep -q '/INSTALL.md$'
       - name: Smoke-test installed wheel

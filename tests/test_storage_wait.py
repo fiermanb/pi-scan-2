@@ -84,3 +84,11 @@ def test_wait_rejects_invalid_timeout_without_polling_storage(timeout):
 def test_waiter_rejects_invalid_poll_interval(interval):
     with pytest.raises(ValueError, match="finite and positive"):
         StorageWaiter(SequencedStorage([()]), interval=interval)
+
+
+def test_each_wait_announces_its_first_status():
+    statuses = []
+    waiter = StorageWaiter(SequencedStorage([(volume(),)]), status_sink=statuses.append)
+    waiter.wait()
+    waiter.wait()
+    assert [status.state for status in statuses] == [StorageWaitState.READY] * 2

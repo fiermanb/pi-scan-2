@@ -1,6 +1,7 @@
 """Application service joining discovery, configuration, and scanner sessions."""
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import suppress
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -23,25 +24,41 @@ from pi_scan.domain.configuration import (
     save_legacy_configuration,
 )
 from pi_scan.domain.session import (
+    CameraPair,
+    CameraSetup,
     ScannerSession,
     SessionCamera,
     SessionOperationError,
     assign_camera_pair,
+    failures_of,
 )
-from pi_scan.events import ApplicationEvent, EventKind, JsonValue
-from pi_scan.preview import DetailPair, PreviewError, PreviewGenerator
+from pi_scan.events import ApplicationEvent, EventKind, JsonValue, program_output
+from pi_scan.preview import DetailPair, PreviewError, PreviewGenerator, PreviewImage
 
 type EventSink = Callable[[ApplicationEvent], None]
 type DeviceDiscovery = Callable[[ChdkPtpTransport], Sequence[ChdkDevice]]
 type CameraFactory = Callable[[ChdkDevice, ChdkPtpTransport, ChdkCaptureSettings], SessionCamera]
-type SessionCameraDiscovery = Callable[[], Sequence[SessionCamera]]
+type SessionCameraDiscovery = Callable[[ScannerConfiguration], Sequence[SessionCamera]]
 
 
-_AUDIBLE_FAILURES = frozenset({"prepare", "focus", "capture", "rescan", "recover"})
+_AUDIBLE_FAILURES = frozenset({"prepare", "keep_focus", "focus", "capture", "rescan", "recover"})
 
 
 def _ignore_event(event: ApplicationEvent) -> None:
     del event
+
+
+def _in_words(operation: str) -> str:
+    """The name of an operation in a message for the operator."""
+    return operation.replace("_", " ").capitalize()
+
+
+def _chdk_cameras(pair: CameraPair) -> dict[CameraSide, ChdkCamera]:
+    return {
+        side: camera
+        for side, camera in pair.by_side(CameraSide).items()
+        if isinstance(camera, ChdkCamera)
+    }
 
 
 def _make_chdk_camera(
@@ -69,6 +86,7 @@ class PiScanApplication:
         before_capture: Callable[[], None] | None = None,
         diagnostics_directory: Path | None = None,
         preview_generator: PreviewGenerator | None = None,
+        earlier: CameraSetup | None = None,
     ) -> None:
         self.transport = transport
         self.image_directory = image_directory
@@ -83,7 +101,9 @@ class PiScanApplication:
         self.preview_generator = preview_generator or PreviewGenerator(
             image_directory / ".pi-scan-previews"
         )
+        self.earlier = earlier
         self.session: ScannerSession | None = None
+        self._test_previews: dict[str, PreviewImage] = {}
 
     @classmethod
     def from_legacy_paths(
@@ -119,20 +139,32 @@ class PiScanApplication:
             preview_generator=preview_generator,
         )
 
+    @property
+    def setup(self) -> CameraSetup | None:
+        """The cameras as they are used now, which the next book goes on with."""
+        if self.session is None:
+            return self.earlier
+        cameras = self.session.cameras
+        return CameraSetup(cameras, self._configuration_with_sides(cameras))
+
+    def _configuration_with_sides(self, cameras: CameraPair) -> ScannerConfiguration:
+        return self.configuration.with_camera_positions(
+            even_identifier=cameras.even.identity.identifier,
+            odd_identifier=cameras.odd.identity.identifier,
+        )
+
     def initialize(self) -> ScannerSession:
-        self._emit(EventKind.DISCOVERY_STARTED, "Searching for cameras")
+        earlier = self.setup
         try:
-            if self.session_camera_discovery is not None:
-                cameras = list(self.session_camera_discovery())
-            else:
-                devices = list(self.device_discovery(self.transport))
-                cameras: list[SessionCamera] = []
-                for device in devices:
-                    camera_configuration = self.configuration.camera(device.identity.identifier)
-                    settings = capture_settings_from_legacy(camera_configuration)
-                    cameras.append(self.camera_factory(device, self.transport, settings))
-            pair = assign_camera_pair(cameras, self.configuration)
+            pair = assign_camera_pair(
+                self._search_cameras(),
+                self.configuration,
+                earlier=None if earlier is None else earlier.configuration,
+            )
+            if earlier is not None:
+                pair.continue_from(earlier.cameras)
             self.session = ScannerSession(pair, self.image_directory)
+            self._test_previews = {}
         except Exception as error:
             self._emit_failure("initialize", error)
             raise
@@ -155,8 +187,84 @@ class PiScanApplication:
         self._emit_state()
         return self.session
 
+    def _search_cameras(self, *, again: bool = False) -> list[SessionCamera]:
+        """The cameras that are connected now, with the settings that are in use now.
+
+        A search is made again for the cameras of a session, which goes on after it.
+        """
+        self._emit(EventKind.DISCOVERY_STARTED, "Searching for cameras", {"again": again})
+        if self.session_camera_discovery is not None:
+            return list(self.session_camera_discovery(self.configuration))
+        return [
+            self.camera_factory(
+                device,
+                self.transport,
+                capture_settings_from_legacy(self.configuration.camera(device.identity.identifier)),
+            )
+            for device in self.device_discovery(self.transport)
+        ]
+
+    def _reach(
+        self, operation: str, sides: Collection[CameraSide]
+    ) -> tuple[CameraPair, dict[CameraSide, Exception]]:
+        """Look for the cameras of these sides again when one of them does not answer.
+
+        One that was switched off and on has another address. Returns the cameras to use,
+        and the sides that have none with the reason. The session itself does not change.
+        """
+        pair = self._require_session().cameras
+        silent = failures_of(lambda camera: camera.probe(), pair.by_side(sides))
+        if not silent:
+            return pair, silent
+        try:
+            pair, missing = pair.found_among(self._search_cameras(again=True), silent)
+        except Exception as error:
+            return pair, dict.fromkeys(silent, error)
+        found = [side for side in silent if side not in missing]
+        if found:
+            self._emit(
+                EventKind.OPERATION_STARTED,
+                "Both cameras found"
+                if len(found) == 2
+                else f"{found[0].value.capitalize()} camera found",
+                {"operation": operation},
+            )
+        return pair, missing
+
     def prepare(self) -> None:
-        self._operation("prepare", lambda session: session.prepare())
+        self._operation("prepare", self._prepare)
+
+    def _prepare(self, session: ScannerSession) -> None:
+        """Make both cameras ready to focus.
+
+        While a camera is missing, neither is prepared, and this can be asked for again.
+        """
+        self._save_setup(session.cameras)
+        cameras, missing = self._reach("prepare", tuple(CameraSide))
+        session.replace_cameras(cameras)
+        if missing:
+            raise SessionOperationError("prepare", missing)
+        session.prepare()
+
+    def _save_setup(self, cameras: CameraPair) -> None:
+        """Keep the sides and the settings of the cameras with the pages, as 1.5 did.
+
+        A new start with the same scan media then continues the book as it began.
+        """
+        self.configuration = self._configuration_with_sides(cameras)
+        path = self.configuration_path
+        if path is None:
+            return
+        used = {
+            camera.identity.identifier: self.configuration.camera(camera.identity.identifier)
+            for camera in (cameras.even, cameras.odd)
+        }
+        saved = load_legacy_configuration(path).cameras if path.exists() else {}
+        if not used.items() <= saved.items():
+            save_legacy_configuration(path, self.configuration)
+
+    def keep_focus(self) -> None:
+        self._operation("keep_focus", lambda session: session.keep_focus())
 
     def focus(self) -> None:
         self._operation("focus", lambda session: session.focus())
@@ -165,13 +273,38 @@ class PiScanApplication:
         self._operation("dismiss_failure", lambda session: session.dismiss_failure())
 
     def recover(self) -> None:
-        self._operation("recover", lambda session: session.recover())
+        self._operation("recover", self._recover)
+
+    def _recover(self, session: ScannerSession) -> None:
+        """Go on with both cameras, also after one was switched off or unplugged.
+
+        While a camera is missing, the session stays as it is.
+        """
+        session.ensure_can_recover()
+        cameras, missing = session.cameras.found_among(
+            self._search_cameras(again=True), tuple(CameraSide)
+        )
+        if missing:
+            raise SessionOperationError("recover", missing)
+        self._emit(
+            EventKind.OPERATION_STARTED,
+            "Both cameras found; preparing and focusing them",
+            {"operation": "recover"},
+        )
+        session.recover(cameras)
 
     def finish(self) -> None:
         self._operation("finish", lambda session: session.finish())
 
     def ensure_can_finish(self) -> None:
         self._require_session().ensure_can_finish()
+
+    def has_settings(
+        self, identifier: str, *, zoom: str | None = None, shutter: str | None = None
+    ) -> bool:
+        """Whether a camera has these settings already, so that there is nothing to change."""
+        saved = self.configuration.camera(identifier)
+        return zoom in {None, saved.zoom} and shutter in {None, saved.shutter}
 
     def configure_camera(
         self,
@@ -198,6 +331,8 @@ class PiScanApplication:
                 raise RuntimeError(
                     f"camera {identifier} uses {camera.identity.backend}; configure it manually"
                 )
+            if self.has_settings(identifier, zoom=zoom, shutter=shutter):
+                return self.configuration.camera(identifier)
             updated = self.configuration.with_camera_settings(
                 identifier,
                 zoom=zoom,
@@ -229,10 +364,8 @@ class PiScanApplication:
         return selected
 
     def test_capture(self, identifier: str) -> Path:
-        session = self._require_session()
-        if session.state.value != "new":
-            raise RuntimeError("test shots can only be taken before preparation")
-        pair = session.cameras
+        """Take a test shot with one camera."""
+        pair = self._cameras_to_test()
         camera = next(
             (
                 candidate
@@ -247,61 +380,109 @@ class PiScanApplication:
             raise RuntimeError(
                 f"camera {identifier} uses {camera.identity.backend}; test it manually"
             )
-        side = "even" if pair.even is camera else "odd"
-        try:
-            self.preview_generator.directory.mkdir(parents=True, exist_ok=True)
-            with TemporaryDirectory(
-                prefix=".pi-scan-test-",
-                dir=self.preview_generator.directory,
-            ) as directory:
-                camera.probe()
-                camera.prepare()
-                files = tuple(camera.capture(Path(directory) / "test"))
-                jpeg = next(
-                    (path for path in files if path.suffix.lower() in {".jpg", ".jpeg"}),
-                    None,
-                )
-                if jpeg is None:
-                    raise RuntimeError("test capture produced no JPEG")
-                preview = self.preview_generator.generate_test(jpeg, side=side)
-        except Exception as error:
-            self._emit_failure("test_capture", error)
-            raise
-        self._emit(
-            EventKind.TEST_CAPTURE_SUCCEEDED,
-            f"Test shot captured for {side} camera",
-            {
-                "identifier": identifier,
-                "side": side,
-                "preview": str(preview.path),
-                "width": preview.width,
-                "height": preview.height,
-            },
-        )
-        return preview.path
+        side = CameraSide.EVEN if pair.even is camera else CameraSide.ODD
+        self._take_test_shots((side,))
+        return self._test_previews[side.value].path
 
-    def inspect_detail(self, centre_x: float, centre_y: float) -> DetailPair:
-        """Produce an unscaled window of the last pair so focus can be judged."""
+    def test_cameras(self) -> None:
+        """Take a test shot with both cameras at the same time, as Pi Scan 1.5 did."""
+        sides = _chdk_cameras(self._cameras_to_test())
+        if not sides:
+            raise RuntimeError("there is no CHDK camera to test")
+        self._take_test_shots(sides)
+
+    def _cameras_to_test(self) -> CameraPair:
+        session = self._require_session()
+        if session.state.value != "new":
+            raise RuntimeError("test shots can only be taken before preparation")
+        return session.cameras
+
+    def _take_test_shots(self, sides: Collection[CameraSide]) -> None:
+        """Show each shot as soon as it is there. One camera can fail without the other."""
+        self._emit(
+            EventKind.OPERATION_STARTED, "Test capture started", {"operation": "test_capture"}
+        )
+        cameras, failures = self._reach("test_capture", sides)
+        self._require_session().replace_cameras(cameras)
+        with ThreadPoolExecutor(
+            max_workers=len(sides), thread_name_prefix="pi-scan-test"
+        ) as executor:
+            shots = {
+                executor.submit(self._test_shot, side, cameras.for_side(side)): side
+                for side in sides
+                if side not in failures
+            }
+            for shot in as_completed(shots):
+                side = shots[shot]
+                try:
+                    preview = shot.result()
+                except Exception as error:
+                    failures[side] = error
+                    continue
+                self._test_previews[side.value] = preview
+                self._emit(
+                    EventKind.TEST_CAPTURE_SUCCEEDED,
+                    f"Test shot captured for {side.value} camera",
+                    {
+                        "identifier": cameras.for_side(side).identity.identifier,
+                        "side": side.value,
+                        "preview": str(preview.path),
+                        "width": preview.width,
+                        "height": preview.height,
+                    },
+                )
+        if failures:
+            # With one camera the operator knows which one failed.
+            error = (
+                SessionOperationError("test_capture", failures)
+                if len(sides) > 1
+                else next(iter(failures.values()))
+            )
+            self._emit_failure("test_capture", error)
+            raise error
+
+    def _test_shot(self, side: CameraSide, camera: SessionCamera) -> PreviewImage:
+        self.preview_generator.directory.mkdir(parents=True, exist_ok=True)
+        with TemporaryDirectory(
+            prefix=".pi-scan-test-",
+            dir=self.preview_generator.directory,
+        ) as directory:
+            if not camera.holds_focus:
+                camera.prepare()
+            files = tuple(camera.capture(Path(directory) / "test"))
+            jpeg = next(
+                (path for path in files if path.suffix.lower() in {".jpg", ".jpeg"}),
+                None,
+            )
+            if jpeg is None:
+                raise RuntimeError("test capture produced no JPEG")
+            return self.preview_generator.generate_test(jpeg, side=side.value)
+
+    def inspect_detail(self, centre_x: float, centre_y: float, size: tuple[int, int]) -> DetailPair:
+        """Produce an unscaled window of the last pair, or of the test shots before it.
+
+        It shows whether a page is sharp.
+        """
         session = self._require_session()
         capture = session.last_capture
-        if capture is None:
-            raise RuntimeError("there is no captured pair to inspect")
         try:
-            detail = self.preview_generator.generate_detail(capture, centre_x, centre_y)
+            if capture is not None:
+                detail = self.preview_generator.generate_detail(capture, centre_x, centre_y, size)
+            elif session.state.value == "new" and self._test_previews:
+                detail = self.preview_generator.generate_test_detail(
+                    self._test_previews, centre_x, centre_y, size
+                )
+            else:
+                raise RuntimeError("there is no picture to inspect")
         except PreviewError as error:
             self._emit_failure("inspect_detail", error)
             raise
-        self._emit(
-            EventKind.DETAIL_READY,
-            "Full-resolution detail ready",
-            {
-                "even_detail": str(detail.even.path),
-                "odd_detail": str(detail.odd.path),
-                "even_detail_size": [detail.even.width, detail.even.height],
-                "odd_detail_size": [detail.odd.width, detail.odd.height],
-                "centre": [centre_x, centre_y],
-            },
-        )
+        details: dict[str, JsonValue] = {"centre": [centre_x, centre_y]}
+        for side, window in (("even", detail.even), ("odd", detail.odd)):
+            if window is not None:
+                details[f"{side}_detail"] = str(window.path)
+                details[f"{side}_detail_size"] = [window.width, window.height]
+        self._emit(EventKind.DETAIL_READY, "Full-resolution detail ready", details)
         return detail
 
     def save_debug_logs(self) -> tuple[Path, ...]:
@@ -309,12 +490,11 @@ class PiScanApplication:
         if self.diagnostics_directory is None:
             raise RuntimeError("no diagnostics directory is configured")
         saved: list[Path] = []
-        failures: dict[CameraSide, Exception] = {}
-        for side, camera in (
-            (CameraSide.EVEN, session.cameras.even),
-            (CameraSide.ODD, session.cameras.odd),
-        ):
-            if not isinstance(camera, ChdkCamera):
+        # A camera that is found again here has no focus. It must not take a page before
+        # the recovery, so the session keeps the camera that does not answer.
+        cameras, failures = self._reach("debug_log", _chdk_cameras(session.cameras))
+        for side, camera in _chdk_cameras(cameras).items():
+            if side in failures:
                 continue
             try:
                 path = camera.download_romlog(self.diagnostics_directory / f"{side.value}-rom.log")
@@ -338,12 +518,9 @@ class PiScanApplication:
         if session.state.value not in {"new", "complete"}:
             raise RuntimeError("cameras can only be turned off before or after scanning")
         turned_off: list[str] = []
-        failures: dict[CameraSide, Exception] = {}
-        for side, camera in (
-            (CameraSide.EVEN, session.cameras.even),
-            (CameraSide.ODD, session.cameras.odd),
-        ):
-            if not isinstance(camera, ChdkCamera):
+        cameras, failures = self._reach("turn_off_cameras", _chdk_cameras(session.cameras))
+        for side, camera in _chdk_cameras(cameras).items():
+            if side in failures:
                 continue
             try:
                 camera.power_off()
@@ -375,22 +552,29 @@ class PiScanApplication:
     def swap_cameras(self, *, save_to: Path | None = None) -> None:
         session = self._require_session()
         pair = session.swap_cameras()
-        updated = self.configuration.with_camera_positions(
-            even_identifier=pair.even.identity.identifier,
-            odd_identifier=pair.odd.identity.identifier,
-        )
+        updated = self._configuration_with_sides(pair)
         destination = save_to or self.configuration_path
         try:
             if destination is not None:
                 save_legacy_configuration(destination, updated)
-        except Exception:
+        except Exception as error:
             session.swap_cameras()
+            self._emit_failure("swap_cameras", error)
             raise
         self.configuration = updated
+        try:
+            self._test_previews = self.preview_generator.swap_tests(self._test_previews)
+        except PreviewError as error:
+            self._test_previews = {}
+            self._emit_failure("preview", error)
         self._emit(
             EventKind.CAMERAS_ASSIGNED,
             "Camera page roles swapped",
             {
+                **{
+                    f"{side}_test_preview": str(preview.path)
+                    for side, preview in self._test_previews.items()
+                },
                 "even_camera": pair.even.identity.identifier,
                 "odd_camera": pair.odd.identity.identifier,
                 "even_backend": pair.even.identity.backend,
@@ -427,19 +611,23 @@ class PiScanApplication:
         session = self._require_session()
         self._emit(
             EventKind.OPERATION_STARTED,
-            f"{name.capitalize()} started",
+            f"{_in_words(name)} started",
             {"operation": name, "state": session.state.value},
         )
         try:
             result = action(session)
         except Exception as error:
-            if name in _AUDIBLE_FAILURES:
-                self._beep_failure()
-            self._emit_failure(name, error)
+            self.report_failure(name, error)
             self._emit_state()
             raise
         self._emit_state()
         return result
+
+    def report_failure(self, operation: str, error: Exception) -> None:
+        """Report an operation that failed, or that could not begin."""
+        if operation in _AUDIBLE_FAILURES:
+            self._beep_failure()
+        self._emit_failure(operation, error)
 
     def _require_session(self) -> ScannerSession:
         if self.session is None:
@@ -476,7 +664,11 @@ class PiScanApplication:
         self._emit(
             EventKind.STATE_CHANGED,
             f"Scanner state changed to {session.state.value}",
-            {"state": session.state.value, "next_even_page": session.next_even_page},
+            {
+                "state": session.state.value,
+                "next_even_page": session.next_even_page,
+                "can_keep_focus": session.can_keep_focus,
+            },
         )
 
     def _emit_failure(self, operation: str, error: Exception) -> None:
@@ -493,9 +685,12 @@ class PiScanApplication:
                 str(side): {"type": type(failure).__name__, "error": str(failure)}
                 for side, failure in failures.items()
             }
+        details |= program_output(
+            error, {str(side): failure for side, failure in (failures or {}).items()}
+        )
         if isinstance(error, CapturePairError) and error.recovery_directory is not None:
             details["recovery_directory"] = str(error.recovery_directory)
-        self._emit(EventKind.OPERATION_FAILED, f"{operation.capitalize()} failed", details)
+        self._emit(EventKind.OPERATION_FAILED, f"{_in_words(operation)} failed", details)
 
     def _emit(
         self,

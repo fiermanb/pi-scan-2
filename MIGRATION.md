@@ -29,12 +29,28 @@ appliance checkout.
   sidecars. Invalid, unsupported, symlinked, or RAW-only results are rejected before commit.
 - Managed `images`, `debug`, preview, configuration, and event-log paths on removable media may
   not be symbolic links and must have the expected directory or regular-file type.
+- Pages, settings and CHDK logs are completely on the disk before the screen reports them. 1.5
+  left the writing to the operating system, which can take half a minute.
+- Before every step Pi Scan checks that the scan disk is the one it began with, by the number in
+  `debug/session.txt`, and writes nothing to another one. 1.5 had no such check.
+- As in 1.5, the next book starts with the sides, zoom, shutter speed and focus of the last one,
+  and the `pi-scan.conf` of its disk goes before them. The button Keep focus does what Next did
+  on the focus screen of 1.5. It is offered only while both cameras are still locked at the zoom
+  in use.
+- Another zoom, also one from the next disk, is set when the cameras are prepared, and then they
+  have to be focused. 1.5 set it with the next test shot only.
+- A test shot leaves a kept focus alone unless the zoom has changed. 1.5 released the lock for
+  every test shot of the zoom or the shutter, and still offered Next.
+- As in 1.5, a camera that was switched off or disconnected is found again, also for its ROM
+  log. Before scanning, the next test shot or Prepare finds it, and the screen stays. During a
+  book Recover finds it, prepares and focuses both cameras, and returns to scanning. 1.5 went
+  back to its camera screen in both cases, and also took another camera instead of the lost one.
 - Saving a new even/odd pair clears roles from disconnected cameras while retaining their zoom
   and shutter settings. Duplicate JSON keys are rejected as ambiguous.
 - The GPIO21 active-low pedal is enabled by default. A GPIO failure leaves touch and
   keyboard input operational and produces a visible warning.
-- The numeric keypad map is preserved per screen, and no digit captures a page. See the
-  controls table in `README.md`.
+- The numeric keypad map is preserved per screen, and no digit captures a page. The section
+  Keyboard of `README.md` lists the keys.
 - Diagnostics are written twice: `debug/events.jsonl` for machine reading and
   `debug/error.log` in the timestamped line format 1.5 used.
 - Zoom steps use 1.5's rounding, so a camera reporting an odd number of zoom steps frames
@@ -46,14 +62,18 @@ appliance checkout.
   source tree.
 - Python 3.13 is required. The deployment templates install the application under
   `/opt/pi-scan` without overwriting a legacy source checkout.
+- The appliance is a program of an ordinary Raspberry Pi OS desktop, and closing it leads
+  back to that desktop. It starts at login and from the menu, and looks for the scan disk at
+  once; 1.5 was the only program of its image, and its first screen waited for Begin Scanning.
+  Done leads to such a screen, as in 1.5.
 
 ## Current qualification boundary
 
 The simulator, adapters, transaction logic, packaging, and deployment templates are covered
-by automated tests. Physical Raspberry Pi and camera qualification is intentionally deferred.
-Keep the legacy appliance available until the rewrite has been validated on the intended
-scanner hardware.
+by automated tests. Installation and scanning were also run on Raspberry Pi OS in an emulated
+Raspberry Pi with simulated cameras, on the Wayland desktop `labwc` that current releases
+start and on the X11 desktop.
 
-The deployment templates assume an X11 session, as the 1.5 image provided. A Wayland session,
-which current Raspberry Pi OS releases and therefore the Raspberry Pi 5 start by default, is
-untested and unsupported. `deploy/README.md` describes what that migration would involve.
+Physical Raspberry Pi and camera qualification is intentionally deferred, and so are the
+Raspberry Pi 5, the GPIO pedal and a real touchscreen. Keep the legacy appliance available
+until the rewrite has been validated on the intended scanner hardware.

@@ -13,8 +13,14 @@ _DEVICE_LINE = re.compile(
     r"v=(?P<vendor>\S+)\s+p=(?P<product>\S+)\s+s=(?P<serial>\S+)\s*$"
 )
 _ERROR_LINE = re.compile(
-    r"^(?P<status>!)(?P<index>[0-9]+)\s+b=(?P<bus>\S+)\s+"
+    r"^(?P<status>!)(?P<index>[0-9]+):?\s+b=(?P<bus>\S+)\s+"
     r"d=(?P<device>\S+)\s+ERROR:\s*(?P<message>.+)$"
+)
+# chdkptp writes its steps in opening a camera to the same stream. A camera that it
+# cannot open in the end has an error line of its own in the list, so none of these
+# steps stands for a camera that would be missed.
+_OPENING_STEP = re.compile(
+    r"^(?:open_camera_dev_usb: .+|Device status (?:OK|0x[0-9a-fA-F]+)|Could not get device info!)$"
 )
 _USB_ID = re.compile(r"^(?:0x)?[0-9a-fA-F]+$")
 
@@ -34,7 +40,7 @@ def parse_device_list(
     seen_connections: set[tuple[str, str]] = set()
     for original_line in output.splitlines():
         line = original_line.strip()
-        if not line or line.endswith("> list"):
+        if not line or line.endswith("> list") or _OPENING_STEP.fullmatch(line):
             continue
         match = _DEVICE_LINE.fullmatch(line)
         if match is not None:

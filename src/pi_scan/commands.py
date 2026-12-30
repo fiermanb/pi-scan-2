@@ -11,7 +11,9 @@ from pi_scan.application import PiScanApplication
 
 class ApplicationCommand(StrEnum):
     INITIALIZE = "initialize"
+    TEST_CAMERAS = "test_cameras"
     PREPARE = "prepare"
+    KEEP_FOCUS = "keep_focus"
     FOCUS = "focus"
     CAPTURE = "capture"
     RESCAN = "rescan"
@@ -43,16 +45,34 @@ class ApplicationCommandRunner:
         with self._lock:
             return self._active is not None
 
-    def submit(self, command: ApplicationCommand) -> Future[Any]:
-        return self.submit_action(command.value, lambda: self._execute(command))
+    def submit(
+        self,
+        command: ApplicationCommand,
+        *,
+        before: Callable[[], object] | None = None,
+    ) -> Future[Any]:
+        return self.submit_action(command.value, lambda: self._execute(command), before=before)
 
-    def submit_action(self, name: str, action: Callable[[], Any]) -> Future[Any]:
+    def submit_action(
+        self,
+        name: str,
+        action: Callable[[], Any],
+        *,
+        before: Callable[[], object] | None = None,
+    ) -> Future[Any]:
+        """Start an action. It follows `before`, and does not run when that fails."""
+
+        def run() -> Any:
+            if before is not None:
+                before()
+            return action()
+
         with self._lock:
             if self._closed:
                 raise RuntimeError("command runner is closed")
             if self._active is not None:
                 raise CommandInProgress(f"cannot start {name}; another operation is active")
-            future = self._executor.submit(action)
+            future = self._executor.submit(run)
             self._active = future
         future.add_done_callback(self._completed)
         return future

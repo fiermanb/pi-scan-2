@@ -1,6 +1,6 @@
 """Scanner-level camera assignment and workflow state transitions."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Collection, Iterable, Mapping
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from enum import StrEnum
@@ -9,13 +9,22 @@ from typing import Protocol
 
 from pi_scan.cameras.base import Camera
 
-from .capture import CaptureCoordinator, CapturePairError, CapturePairResult
+from .capture import CaptureCoordinator, CapturePairResult
 from .configuration import CameraSide, ScannerConfiguration
-from .numbering import next_even_page
+from .numbering import is_taken, next_even_page
 
 
 class SessionCamera(Camera, Protocol):
     """Camera operations required by the scanner session."""
+
+    @property
+    def holds_focus(self) -> bool:
+        """Whether the lens still stands as autofocus_and_lock left it."""
+        ...
+
+    def continue_from(self, earlier: "SessionCamera") -> None:
+        """Take over the focus from the object that stood for this camera before."""
+        ...
 
     def probe(self) -> None: ...
 
@@ -48,9 +57,17 @@ class SessionOperationError(RuntimeError):
     """A scanner operation failed on one or both camera sides."""
 
     def __init__(self, operation: str, failures: dict[CameraSide, Exception]) -> None:
-        super().__init__(f"{operation} failed on: {', '.join(side.value for side in failures)}")
+        reasons = ", ".join(
+            f"{side.value} ({str(failures[side]) or type(failures[side]).__name__})"
+            for side in sorted(failures)
+        )
+        super().__init__(f"{operation.replace('_', ' ')} failed on: {reasons}")
         self.operation = operation
         self.failures = failures
+
+
+class CameraNotFound(RuntimeError):
+    """A camera of the session is switched off, disconnected or still starting."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -64,16 +81,68 @@ class CameraPair:
     def swapped(self) -> "CameraPair":
         return CameraPair(even=self.odd, odd=self.even)
 
+    def by_side(self, sides: Iterable[CameraSide]) -> dict[CameraSide, SessionCamera]:
+        return {side: self.for_side(side) for side in sides}
+
+    def found_among(
+        self, cameras: Iterable[SessionCamera], sides: Collection[CameraSide]
+    ) -> tuple["CameraPair", dict[CameraSide, Exception]]:
+        """The same cameras, with those of the given sides as a new search found them.
+
+        A camera that was switched off or unplugged comes back with another address, which
+        only the object of the new search has. The sides that the search misses are named
+        with the reason, and their cameras stay as they are.
+        """
+        found = {camera.identity: camera for camera in cameras}
+        again = {
+            side: found[camera.identity]
+            for side, camera in self.by_side(sides).items()
+            if camera.identity in found
+        }
+        missing: dict[CameraSide, Exception] = {
+            side: CameraNotFound("camera not found") for side in sides if side not in again
+        }
+        pair = CameraPair(
+            even=again.get(CameraSide.EVEN, self.even), odd=again.get(CameraSide.ODD, self.odd)
+        )
+        return pair, missing
+
+    def continue_from(self, earlier: "CameraPair") -> None:
+        """Let each camera go on with the focus that it has held since the book before."""
+        known = {camera.identity.identifier: camera for camera in (earlier.even, earlier.odd)}
+        for camera in (self.even, self.odd):
+            before = known.get(camera.identity.identifier)
+            if before is not None:
+                camera.continue_from(before)
+
+
+@dataclass(frozen=True, slots=True)
+class CameraSetup:
+    """The cameras of a book, their sides and their settings, for the book after it."""
+
+    cameras: CameraPair
+    configuration: ScannerConfiguration
+
 
 def assign_camera_pair(
-    cameras: list[SessionCamera], configuration: ScannerConfiguration
+    cameras: list[SessionCamera],
+    configuration: ScannerConfiguration,
+    *,
+    earlier: ScannerConfiguration | None = None,
 ) -> CameraPair:
-    """Assign two cameras, preferring persisted sides from the legacy configuration."""
+    """Assign two cameras to the sides that the configuration names.
+
+    When it names neither of them, they keep the sides of the book before.
+    """
     if len(cameras) != 2:
         raise CameraAssignmentError(f"expected exactly two cameras, found {len(cameras)}")
     identifiers = [camera.identity.identifier for camera in cameras]
     if len(set(identifiers)) != 2:
         raise CameraAssignmentError("camera identifiers must be distinct")
+    if earlier is not None and all(
+        configuration.camera(identifier).position is None for identifier in identifiers
+    ):
+        configuration = earlier
 
     assigned: dict[CameraSide, SessionCamera] = {}
     unassigned: list[SessionCamera] = []
@@ -90,6 +159,21 @@ def assign_camera_pair(
     for side, camera in zip(missing, unassigned, strict=True):
         assigned[side] = camera
     return CameraPair(even=assigned[CameraSide.EVEN], odd=assigned[CameraSide.ODD])
+
+
+def failures_of(
+    action: Callable[[SessionCamera], object], cameras: Mapping[CameraSide, SessionCamera]
+) -> dict[CameraSide, Exception]:
+    """Do something with all these cameras at the same time, and tell which of them failed."""
+    failures: dict[CameraSide, Exception] = {}
+    with ThreadPoolExecutor(max_workers=2, thread_name_prefix="pi-scan-camera") as executor:
+        futures = {executor.submit(action, camera): side for side, camera in cameras.items()}
+        for future in as_completed(futures):
+            try:
+                future.result()
+            except Exception as error:
+                failures[futures[future]] = error
+    return failures
 
 
 class ScannerSession:
@@ -114,17 +198,48 @@ class ScannerSession:
         self.last_error: Exception | None = None
         self._coordinator = CaptureCoordinator(cameras.even, cameras.odd)
 
+    def replace_cameras(self, cameras: CameraPair) -> None:
+        """Go on with the cameras as a new search found them.
+
+        One that was switched off has lost its zoom and its focus, so the preparation must
+        still follow.
+        """
+        self._require_state(SessionState.NEW, SessionState.FAILED)
+        self._use(cameras)
+
     def prepare(self) -> None:
+        """Make both cameras ready to focus. One that holds its focus stays as it is."""
+        self._prepare(leave_focused=True)
+
+    def _prepare(self, *, leave_focused: bool) -> None:
+        def prepare_camera(camera: SessionCamera) -> None:
+            if not (leave_focused and camera.holds_focus):
+                camera.prepare()
+
         self._require_state(SessionState.NEW, SessionState.FAILED)
         self.state = SessionState.PREPARING
         try:
-            self._run_both("prepare", lambda camera: (camera.probe(), camera.prepare()))
+            self._run_both("prepare", prepare_camera)
         except SessionOperationError as error:
             self.last_error = error
             self.state = SessionState.FAILED
             raise
         self.last_error = None
         self.state = SessionState.READY_TO_FOCUS
+
+    @property
+    def can_keep_focus(self) -> bool:
+        """Whether both cameras still hold the focus of the book before."""
+        return self.state is SessionState.READY_TO_FOCUS and all(
+            camera.holds_focus for camera in (self.cameras.even, self.cameras.odd)
+        )
+
+    def keep_focus(self) -> None:
+        """Scan with the focus that the cameras hold, as `Next` did in Pi Scan 1.5."""
+        self._require_state(SessionState.READY_TO_FOCUS)
+        if not self.can_keep_focus:
+            raise InvalidSessionTransition("the cameras do not hold a focus to keep")
+        self.state = SessionState.READY
 
     def focus(self) -> None:
         self._require_state(SessionState.READY_TO_FOCUS)
@@ -142,13 +257,13 @@ class ScannerSession:
         self._require_state(SessionState.READY, SessionState.CAPTURE_FAILED)
         self.state = SessionState.CAPTURING
         try:
-            result = self._coordinator.capture_pair(self.image_directory, self.next_even_page)
-        except CapturePairError as error:
+            result = self._coordinator.capture_pair(self.image_directory, self._free_even_page())
+        except Exception as error:
             self.last_error = error
             self.state = SessionState.CAPTURE_FAILED
             raise
         self.last_capture = result
-        self.next_even_page += 2
+        self.next_even_page = result.even_page + 2
         self.last_error = None
         self.state = SessionState.READY
         return result
@@ -164,12 +279,20 @@ class ScannerSession:
         self.last_error = None
         self.state = SessionState.READY
 
-    def recover(self) -> None:
-        """Re-probe, prepare, and refocus both cameras after a workflow failure."""
-        self._require_state(SessionState.FAILED, SessionState.CAPTURE_FAILED)
+    def recover(self, cameras: CameraPair) -> None:
+        """Go on after a failure with the cameras as a new search found them.
+
+        Both are prepared and refocused. The book continues at the same page.
+        """
+        self.ensure_can_recover()
+        self._use(cameras)
         self.state = SessionState.NEW
-        self.prepare()
+        self._prepare(leave_focused=False)
         self.focus()
+
+    def ensure_can_recover(self) -> None:
+        """Validate that there is a failure to recover from without changing the state."""
+        self._require_state(SessionState.FAILED, SessionState.CAPTURE_FAILED)
 
     def finish(self) -> None:
         """Close the workflow so no further camera operations can start."""
@@ -189,8 +312,7 @@ class ScannerSession:
     def swap_cameras(self) -> CameraPair:
         """Swap page roles before focus and rebuild the capture coordinator."""
         self._require_state(SessionState.NEW, SessionState.READY_TO_FOCUS)
-        self.cameras = self.cameras.swapped()
-        self._coordinator = CaptureCoordinator(self.cameras.even, self.cameras.odd)
+        self._use(self.cameras.swapped())
         return self.cameras
 
     def rescan(self) -> CapturePairResult:
@@ -202,7 +324,7 @@ class ScannerSession:
             result = self._coordinator.capture_pair(
                 self.image_directory, self.last_capture.even_page
             )
-        except CapturePairError as error:
+        except Exception as error:
             self.last_error = error
             self.state = SessionState.CAPTURE_FAILED
             raise
@@ -210,6 +332,19 @@ class ScannerSession:
         self.last_error = None
         self.state = SessionState.READY
         return result
+
+    def _use(self, cameras: CameraPair) -> None:
+        self.cameras = cameras
+        self._coordinator = CaptureCoordinator(cameras.even, cameras.odd)
+
+    def _free_even_page(self) -> int:
+        """The next page, after any pages that came onto the scan disk since the start."""
+        if any(
+            is_taken(self.image_directory, page)
+            for page in (self.next_even_page, self.next_even_page + 1)
+        ):
+            return next_even_page(self.image_directory)
+        return self.next_even_page
 
     def _require_state(self, *allowed: SessionState) -> None:
         if self.state not in allowed:
@@ -219,19 +354,6 @@ class ScannerSession:
             )
 
     def _run_both(self, operation: str, action: Callable[[SessionCamera], object]) -> None:
-        failures: dict[CameraSide, Exception] = {}
-        with ThreadPoolExecutor(
-            max_workers=2,
-            thread_name_prefix=f"pi-scan-{operation}",
-        ) as executor:
-            futures = {
-                executor.submit(action, self.cameras.for_side(side)): side
-                for side in (CameraSide.EVEN, CameraSide.ODD)
-            }
-            for future in as_completed(futures):
-                try:
-                    future.result()
-                except Exception as error:
-                    failures[futures[future]] = error
+        failures = failures_of(action, self.cameras.by_side(CameraSide))
         if failures:
             raise SessionOperationError(operation, failures)

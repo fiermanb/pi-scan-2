@@ -10,6 +10,8 @@ from pathlib import Path
 from typing import Any, cast
 from uuid import uuid4
 
+from pi_scan.durability import sync_directory, sync_file
+
 LEGACY_ZOOM_SEQUENCE = (
     "Min Zoom",
     *(f"{half / 2:g}" for half in range(1, 20)),
@@ -103,8 +105,20 @@ class ScannerConfiguration:
         )
         return ScannerConfiguration(cameras)
 
+    def completed_by(self, earlier: "ScannerConfiguration") -> "ScannerConfiguration":
+        """Add the zoom and the shutter of the cameras that only the earlier settings name."""
+        cameras = {
+            identifier: replace(camera, position=None)
+            for identifier, camera in earlier.cameras.items()
+        }
+        return ScannerConfiguration({**cameras, **self.cameras})
 
-def parse_legacy_configuration(text: str) -> ScannerConfiguration:
+
+def parse_legacy_configuration(
+    text: str, earlier: ScannerConfiguration | None = None
+) -> ScannerConfiguration:
+    """Read the settings. A zoom or a shutter that they do not name stays as it was."""
+    earlier = earlier or ScannerConfiguration({})
     try:
         raw = cast(object, json.loads(text, object_pairs_hook=_unique_json_object))
     except json.JSONDecodeError as error:
@@ -119,8 +133,10 @@ def parse_legacy_configuration(text: str) -> ScannerConfiguration:
             raise ConfigurationError("camera identifiers must be non-empty strings")
         if not isinstance(value, dict):
             raise ConfigurationError(f"configuration for {identifier!r} must be an object")
-        cameras[identifier] = _parse_legacy_camera(identifier, cast(dict[str, Any], value))
-    return ScannerConfiguration(cameras)
+        cameras[identifier] = _parse_legacy_camera(
+            identifier, cast(dict[str, Any], value), earlier.camera(identifier)
+        )
+    return ScannerConfiguration(cameras).completed_by(earlier)
 
 
 def _unique_json_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -132,8 +148,10 @@ def _unique_json_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     return result
 
 
-def load_legacy_configuration(path: Path) -> ScannerConfiguration:
-    return parse_legacy_configuration(path.read_text(encoding="utf-8"))
+def load_legacy_configuration(
+    path: Path, earlier: ScannerConfiguration | None = None
+) -> ScannerConfiguration:
+    return parse_legacy_configuration(path.read_text(encoding="utf-8"), earlier)
 
 
 def serialize_legacy_configuration(configuration: ScannerConfiguration) -> str:
@@ -162,23 +180,26 @@ def save_legacy_configuration(path: Path, configuration: ScannerConfiguration) -
             os.fsync(stream.fileno())
         if path.exists():
             shutil.copyfile(path, backup)
-            _sync_file(backup)
+            sync_file(backup)
             backup_created = True
         os.replace(temporary, path)
         published = True
-        _sync_directory(path.parent)
+        sync_file(path)
+        sync_directory(path.parent)
         if backup_created:
             backup.unlink()
             with suppress(OSError):
-                _sync_directory(path.parent)
+                sync_directory(path.parent)
     except Exception:
         if published:
             if backup_created:
                 os.replace(backup, path)
+                with suppress(OSError):
+                    sync_file(path)
             else:
                 path.unlink(missing_ok=True)
             with suppress(OSError):
-                _sync_directory(path.parent)
+                sync_directory(path.parent)
         elif backup_created:
             backup.unlink(missing_ok=True)
         raise
@@ -186,23 +207,9 @@ def save_legacy_configuration(path: Path, configuration: ScannerConfiguration) -
         temporary.unlink(missing_ok=True)
 
 
-def _sync_directory(directory: Path) -> None:
-    if os.name != "posix":
-        return
-    flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
-    descriptor = os.open(directory, flags)
-    try:
-        os.fsync(descriptor)
-    finally:
-        os.close(descriptor)
-
-
-def _sync_file(path: Path) -> None:
-    with path.open("r+b") as stream:
-        os.fsync(stream.fileno())
-
-
-def _parse_legacy_camera(identifier: str, raw: dict[str, Any]) -> CameraConfiguration:
+def _parse_legacy_camera(
+    identifier: str, raw: dict[str, Any], earlier: CameraConfiguration
+) -> CameraConfiguration:
     position_value = raw.get("position")
     try:
         position = CameraSide(position_value) if position_value is not None else None
@@ -211,8 +218,8 @@ def _parse_legacy_camera(identifier: str, raw: dict[str, Any]) -> CameraConfigur
             f"camera {identifier!r} has invalid position {position_value!r}"
         ) from error
 
-    zoom = raw.get("zoom", "5")
-    shutter = raw.get("shutter", "1/15")
+    zoom = raw.get("zoom", earlier.zoom)
+    shutter = raw.get("shutter", earlier.shutter)
     if not isinstance(zoom, str) or zoom not in LEGACY_ZOOM_CHOICES:
         raise ConfigurationError(f"camera {identifier!r} has invalid zoom {zoom!r}")
     if not isinstance(shutter, str) or shutter not in LEGACY_SHUTTER_CHOICES:

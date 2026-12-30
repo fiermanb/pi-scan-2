@@ -1,6 +1,8 @@
+from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
+from unittest.mock import patch
 
 from pi_scan.cameras.chdk.camera import (
     ChdkCamera,
@@ -62,9 +64,15 @@ class ChdkCameraTests(TestCase):
 
         transport = RomlogTransport()
         camera = ChdkCamera(make_device(), transport)
-        with TemporaryDirectory() as directory:
+        flushed = []
+        with (
+            TemporaryDirectory() as directory,
+            patch("pi_scan.cameras.chdk.camera.sync_file", side_effect=flushed.append),
+            patch("pi_scan.cameras.chdk.camera.sync_directory", side_effect=flushed.append),
+        ):
             target = Path(directory) / "debug" / "odd-rom.log"
             self.assertEqual(camera.download_romlog(target), target)
+            self.assertEqual(flushed[1:], [target, target.parent])
             self.assertEqual(target.read_bytes(), b"camera crash log")
             self.assertEqual(
                 [path for path in target.parent.iterdir() if path.name.startswith(".")],
@@ -142,6 +150,9 @@ class ChdkCameraTests(TestCase):
         self.assertIn("set_nd_filter(2)", preparation_script)
         self.assertIn("set_prop(props.WB_MODE,3)", preparation_script)
         self.assertIn("set_prop(props.FLASH_MODE,2)", preparation_script)
+        # The lens follows a new zoom only while its focus is not locked.
+        released = preparation_script.index("set_aflock(0)")
+        self.assertLess(released, preparation_script.index("set_zoom(4)"))
 
     def test_autofocus_locks_after_half_press(self) -> None:
         transport = RecordingTransport()
@@ -150,6 +161,77 @@ class ChdkCameraTests(TestCase):
         self.assertIn("set_aflock(0)", command)
         self.assertIn("press('shoot_half')", command)
         self.assertIn("set_aflock(1)", command)
+
+    def focused_camera(self, transport=None) -> ChdkCamera:
+        camera = ChdkCamera(make_device(), transport or RecordingTransport(stdout="1:return:9"))
+        self.assertFalse(camera.holds_focus)
+        camera.autofocus_and_lock()
+        self.assertTrue(camera.holds_focus)
+        return camera
+
+    def test_the_focus_holds_for_the_zoom_at_which_it_was_locked(self) -> None:
+        camera = self.focused_camera()
+        for settings, held in (
+            (ChdkCaptureSettings(shutter="1/30"), True),
+            (ChdkCaptureSettings(zoom="6"), False),
+            (ChdkCaptureSettings(), True),
+        ):
+            with self.subTest(settings=settings):
+                camera.configure(settings)
+                self.assertEqual(camera.holds_focus, held)
+
+    def test_what_moves_or_releases_the_lens_ends_the_focus(self) -> None:
+        class LostTransport(RecordingTransport):
+            lost = False
+
+            def run(self, commands, *, connection=None):
+                if self.lost:
+                    raise ChdkCaptureError("camera disconnected")
+                return super().run(commands, connection=connection)
+
+        for name, action in (
+            ("prepare", lambda camera: camera.prepare()),
+            ("zoom", lambda camera: camera.set_zoom(3)),
+            ("release", lambda camera: camera.set_focus_lock(False)),
+            ("power off", lambda camera: camera.power_off()),
+        ):
+            with self.subTest(name=name):
+                camera = self.focused_camera()
+                action(camera)
+                self.assertFalse(camera.holds_focus)
+        # A command can have reached the camera although no answer came back.
+        for name, action in (
+            ("focus", lambda camera: camera.autofocus_and_lock()),
+            ("power off", lambda camera: camera.power_off()),
+        ):
+            with self.subTest(lost_during=name):
+                transport = LostTransport()
+                camera = self.focused_camera(transport)
+                transport.lost = True
+                with self.assertRaises(ChdkCaptureError):
+                    action(camera)
+                self.assertFalse(camera.holds_focus)
+
+    def test_the_focus_goes_on_with_the_same_connection_only(self) -> None:
+        earlier = self.focused_camera()
+        device = make_device()
+        for name, later, held in (
+            ("same", ChdkCamera(device, RecordingTransport()), True),
+            # A search numbers the cameras in the order in which it finds them.
+            ("order", ChdkCamera(replace(device, index=2), RecordingTransport()), True),
+            ("back", ChdkCamera(replace(device, device="device-7"), earlier.transport), False),
+            ("socket", ChdkCamera(replace(device, bus="bus-1"), earlier.transport), False),
+        ):
+            with self.subTest(name=name):
+                later.continue_from(earlier)
+                self.assertEqual(later.holds_focus, held)
+        later = ChdkCamera(
+            device, earlier.transport, settings=ChdkCaptureSettings(zoom="6", shutter="1/30")
+        )
+        later.continue_from(earlier)
+        self.assertFalse(later.holds_focus)
+        later.continue_from(object())
+        self.assertFalse(later.holds_focus)
 
     def test_migrated_settings_feed_chdk_capture(self) -> None:
         settings = capture_settings_from_legacy(CameraConfiguration(zoom="7.5", shutter="1/30"))

@@ -114,19 +114,137 @@ class CaptureCoordinatorTests(TestCase):
         with TemporaryDirectory() as directory, self.assertRaises(ValueError):
             coordinator.capture_pair(Path(directory), 3)
 
-    def test_syncs_staged_files_before_publishing_directory_entries(self) -> None:
+    def flushes(self, images: Path) -> tuple[CaptureCoordinator, list[tuple[str, list[str]]]]:
+        """A coordinator, and what it flushes together with the pages that have their names then."""
+        calls: list[tuple[str, list[str]]] = []
+
+        def note(path: Path) -> None:
+            name = "staging" if path.name.startswith(".pi-scan-capture-") else path.name
+            calls.append(
+                (
+                    "images" if path == images else name,
+                    sorted(
+                        "staging" if item.is_dir() else item.read_text()
+                        for item in images.iterdir()
+                    ),
+                )
+            )
+
+        coordinator = CaptureCoordinator(
+            FakeCamera("even", files={".jpg": b"new-even"}),
+            FakeCamera("odd", files={".jpg": b"new-odd"}),
+            file_sync=note,
+            directory_sync=note,
+        )
+        return coordinator, calls
+
+    def test_flushes_the_files_again_under_their_final_names(self) -> None:
+        # On a FAT file system a renamed file is empty until it is flushed under its new name,
+        # and its old name remains until the removal of the staging folder is flushed.
         with TemporaryDirectory() as directory:
-            calls = []
+            coordinator, calls = self.flushes(Path(directory))
+            coordinator.capture_pair(Path(directory), 0)
+            published = ["new-even", "new-odd", "staging"]
+            self.assertEqual(
+                calls,
+                [
+                    ("even.jpg", ["staging"]),
+                    ("odd.jpg", ["staging"]),
+                    ("0000.jpg", published),
+                    ("0001.jpg", published),
+                    ("images", published),
+                    ("images", ["new-even", "new-odd"]),
+                ],
+            )
+
+    def test_flushes_the_old_pages_before_new_ones_take_their_places(self) -> None:
+        with TemporaryDirectory() as directory:
             images = Path(directory)
+            (images / "0000.jpg").write_bytes(b"old-even")
+            (images / "0001.jpg").write_bytes(b"old-odd")
+            coordinator, calls = self.flushes(images)
+            coordinator.capture_pair(images, 0)
+            published = ["new-even", "new-odd", "staging"]
+            self.assertEqual(
+                calls,
+                [
+                    ("even.jpg", ["old-even", "old-odd", "staging"]),
+                    ("odd.jpg", ["old-even", "old-odd", "staging"]),
+                    ("0-0000.jpg", ["staging"]),
+                    ("1-0001.jpg", ["staging"]),
+                    ("backups", ["staging"]),
+                    ("staging", ["staging"]),
+                    ("images", ["staging"]),
+                    ("0000.jpg", published),
+                    ("0001.jpg", published),
+                    ("images", published),
+                    ("images", ["new-even", "new-odd"]),
+                ],
+            )
+
+    def test_a_page_that_cannot_be_flushed_brings_the_old_pair_back(self) -> None:
+        with TemporaryDirectory() as directory:
+            images = Path(directory)
+            (images / "0000.jpg").write_bytes(b"old-even")
+            (images / "0001.jpg").write_bytes(b"old-odd")
+            restored = []
+
+            def sync(path):
+                if path.parent == images:
+                    if path.read_bytes() == b"new-odd":
+                        raise OSError("input/output error")
+                    if path.read_bytes().startswith(b"old"):
+                        restored.append(path.name)
+
             coordinator = CaptureCoordinator(
-                FakeCamera("even"),
-                FakeCamera("odd"),
-                file_sync=lambda path: calls.append(("file", path.name)),
-                directory_sync=lambda path: calls.append(("directory", path)),
+                FakeCamera("even", files={".jpg": b"new-even"}),
+                FakeCamera("odd", files={".jpg": b"new-odd"}),
+                file_sync=sync,
+                directory_sync=lambda path: None,
+            )
+            with self.assertRaisesRegex(CapturePairError, "commit.*input/output error"):
+                coordinator.capture_pair(images, 0)
+            self.assertEqual((images / "0000.jpg").read_bytes(), b"old-even")
+            self.assertEqual((images / "0001.jpg").read_bytes(), b"old-odd")
+            self.assertEqual(restored, ["0001.jpg", "0000.jpg"])
+
+    def test_a_pair_is_complete_when_only_the_last_flush_fails(self) -> None:
+        with TemporaryDirectory() as directory:
+            images = Path(directory)
+
+            def sync(path):
+                if not any(item.is_dir() for item in path.iterdir()):
+                    raise OSError("input/output error")
+
+            coordinator = CaptureCoordinator(
+                FakeCamera("even", files={".jpg": b"even"}),
+                FakeCamera("odd", files={".jpg": b"odd"}),
+                file_sync=lambda path: None,
+                directory_sync=sync,
             )
             coordinator.capture_pair(images, 0)
-            self.assertEqual([kind for kind, _ in calls], ["file", "file", "directory"])
-            self.assertEqual(calls[-1][1], images)
+            self.assertEqual((images / "0000.jpg").read_bytes(), b"even")
+            self.assertEqual((images / "0001.jpg").read_bytes(), b"odd")
+
+    def test_a_disk_that_refuses_the_backup_folder_keeps_the_old_pair(self) -> None:
+        real_mkdir = Path.mkdir
+
+        def mkdir(path, *args, **kwargs):
+            if path.name == "backups":
+                raise OSError("read-only file system")
+            real_mkdir(path, *args, **kwargs)
+
+        with TemporaryDirectory() as directory:
+            images = Path(directory)
+            (images / "0000.jpg").write_bytes(b"old-even")
+            coordinator = CaptureCoordinator(FakeCamera("even"), FakeCamera("odd"))
+            with (
+                patch.object(Path, "mkdir", mkdir),
+                self.assertRaisesRegex(CapturePairError, "read-only file system"),
+            ):
+                coordinator.capture_pair(images, 0)
+            self.assertEqual([path.name for path in images.iterdir()], ["0000.jpg"])
+            self.assertEqual((images / "0000.jpg").read_bytes(), b"old-even")
 
     def test_directory_sync_failure_restores_rescan_backups(self) -> None:
         with TemporaryDirectory() as directory:

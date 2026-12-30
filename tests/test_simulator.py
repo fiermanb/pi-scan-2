@@ -22,6 +22,17 @@ class SimulatedCameraTests(TestCase):
             outputs = camera.capture(Path(directory) / "page")
             self.assertEqual(outputs[0].read_bytes(), b"fake-jpeg-data")
 
+    def test_goes_on_as_the_camera_that_it_stands_for(self) -> None:
+        earlier, later = SimulatedCamera("camera"), SimulatedCamera("camera")
+        earlier.prepare()
+        earlier.autofocus_and_lock()
+        later.continue_from(earlier)
+        self.assertTrue(later.holds_focus)
+        with TemporaryDirectory() as directory:
+            self.assertTrue(later.capture(Path(directory) / "page")[0].exists())
+        later.prepare()
+        self.assertFalse(later.holds_focus)
+
     def test_reports_disconnection_during_probe(self) -> None:
         camera = SimulatedCamera("camera")
         camera.connected = False

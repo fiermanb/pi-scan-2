@@ -17,11 +17,11 @@ case "$pi_scan_user" in
         ;;
 esac
 
-# The unit runs the appliance unprivileged and reaches the desktop session
-# through that account's home directory, so root is never the right answer.
+# Pi Scan runs unprivileged in the desktop session of this account, so root is never
+# the right answer.
 if [ "$pi_scan_user" = "root" ]; then
     echo "the appliance must not run as root" >&2
-    echo "pass the account that runs the desktop, as in: sh deploy/install.sh scanner" >&2
+    echo "pass the account that runs the desktop, as in: sh deploy/install.sh pi" >&2
     exit 2
 fi
 
@@ -48,17 +48,40 @@ python3.13 -m venv "$install_root/venv"
 # Reinstall the application itself even when its version has not changed, so
 # re-running the installer with a rebuilt tree actually replaces the code.
 "$install_root/venv/bin/python" -m pip install --force-reinstall --no-deps "$repo_root"
+# Pi Scan itself installs an update that the scan disk carries.
+chown -R "$pi_scan_user" "$install_root/venv"
 
-install -m 0644 "$repo_root/deploy/pi-scan.env" /etc/default/pi-scan
-sed "s/@PI_SCAN_USER@/$pi_scan_user/g" "$repo_root/deploy/pi-scan.service" \
-    > /etc/systemd/system/pi-scan.service
-chmod 0644 /etc/systemd/system/pi-scan.service
+# The settings of a console outlive a new installation.
+if [ -e /etc/default/pi-scan ]; then
+    echo "Kept the settings in /etc/default/pi-scan."
+else
+    install -m 0644 "$repo_root/deploy/pi-scan.env" /etc/default/pi-scan
+fi
 install -m 0644 "$repo_root/deploy/99-pi-scan.rules" \
     /etc/udev/rules.d/99-pi-scan.rules
-
-systemctl daemon-reload
 udevadm control --reload-rules
 
+# A service of this name would start a second Pi Scan beside the one of the desktop.
+if [ -e /etc/systemd/system/pi-scan.service ]; then
+    systemctl disable --now pi-scan.service
+    rm -f /etc/systemd/system/pi-scan.service
+    systemctl daemon-reload
+fi
+
+# Pi Scan starts from the desktop session, because UDisks lets only a session mount and
+# eject the scan disk without an administrator password. Both files belong to the
+# account, as only this account has access to the cameras.
+account_home=$(getent passwd "$pi_scan_user" | cut -d: -f6)
+desktop_entry="$account_home/.local/share/applications/pi-scan.desktop"
+autostart_entry="$account_home/.config/autostart/pi-scan.desktop"
+as_user() {
+    runuser -u "$pi_scan_user" -- "$@"
+}
+as_user mkdir -p "$(dirname "$desktop_entry")" "$(dirname "$autostart_entry")"
+as_user tee "$desktop_entry" < "$repo_root/deploy/pi-scan.desktop" >/dev/null
+as_user ln -sfn "$desktop_entry" "$autostart_entry"
+
 echo "Installed Pi Scan for user $pi_scan_user."
-echo "Review /etc/default/pi-scan and deploy/README.md."
-echo "Then enable it with: systemctl enable --now pi-scan.service"
+echo "It starts when $pi_scan_user logs in to the desktop, or from the menu: Graphics > Pi Scan."
+echo "The settings are in /etc/default/pi-scan."
+echo "Restart the computer now: sudo reboot"

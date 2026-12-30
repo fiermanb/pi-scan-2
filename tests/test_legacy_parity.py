@@ -21,7 +21,7 @@ from pi_scan.input import InputController
 from pi_scan.preview import _detail_box
 from pi_scan.storage.removable import _parse_volume
 from pi_scan.update import UpdateError, UpdatePackage, apply_update, find_update
-from pi_scan.viewmodel import PreviewViewport, ScannerViewState, UiScreen
+from pi_scan.viewmodel import Picture, PreviewViewport, ScannerViewState, UiScreen
 
 
 class TransportSpy:
@@ -164,6 +164,9 @@ class KeypadTests(TestCase):
         def reset_preview(self):
             self.state = replace(self.state, viewport=PreviewViewport())
 
+        def close(self):
+            self.state = replace(self.state, closing=True)
+
     def dispatched(self, key: str, **state: object) -> list[ApplicationCommand]:
         view_model = self.FakeViewModel(ScannerViewState(**state))  # type: ignore[arg-type]
         InputController().handle_key(key, view_model)
@@ -173,6 +176,8 @@ class KeypadTests(TestCase):
         cases = (
             (UiScreen.PREPARATION, "can_prepare", ApplicationCommand.PREPARE),
             (UiScreen.FOCUS_CONFIRMATION, "can_focus", ApplicationCommand.FOCUS),
+            # On this screen 1 was Next, which left a focus that was there alone.
+            (UiScreen.FOCUS_CHOICE, "can_keep_focus", ApplicationCommand.KEEP_FOCUS),
             (UiScreen.ERROR, "can_recover", ApplicationCommand.RECOVER),
         )
         for screen, capability, command in cases:
@@ -184,6 +189,10 @@ class KeypadTests(TestCase):
 
     def test_three_and_five_run_the_secondary_actions(self) -> None:
         self.assertEqual(
+            self.dispatched("3", screen=UiScreen.PREPARATION, can_test_cameras=True),
+            [ApplicationCommand.TEST_CAMERAS],
+        )
+        self.assertEqual(
             self.dispatched("3", screen=UiScreen.CAPTURE, can_rescan=True),
             [ApplicationCommand.RESCAN],
         )
@@ -192,9 +201,35 @@ class KeypadTests(TestCase):
             [ApplicationCommand.FINISH],
         )
         self.assertEqual(
-            self.dispatched("5", screen=UiScreen.FOCUS_CONFIRMATION, can_swap=True),
-            [ApplicationCommand.SWAP_CAMERAS],
+            self.dispatched("3", screen=UiScreen.FOCUS_CHOICE, can_keep_focus=True, can_focus=True),
+            [ApplicationCommand.FOCUS],
         )
+        for screen in (UiScreen.FOCUS_CONFIRMATION, UiScreen.FOCUS_CHOICE):
+            self.assertEqual(
+                self.dispatched("5", screen=screen, can_swap=True),
+                [ApplicationCommand.SWAP_CAMERAS],
+            )
+
+    def test_after_a_book_the_digits_are_those_of_the_first_screen(self) -> None:
+        """1.5 returned to its first screen, with Begin Scanning, Turn Off Cameras and Quit."""
+        finished = {
+            "screen": UiScreen.COMPLETE,
+            "can_initialize": True,
+            "can_turn_off_cameras": True,
+        }
+        self.assertEqual(self.dispatched("1", **finished), [ApplicationCommand.INITIALIZE])
+        self.assertEqual(self.dispatched("2", **finished), [ApplicationCommand.TURN_OFF_CAMERAS])
+        view_model = self.FakeViewModel(ScannerViewState(**finished))
+        self.assertTrue(InputController().handle_key("9", view_model))
+        self.assertTrue(view_model.state.closing)
+        self.assertEqual(view_model.commands, [])
+
+    def test_nine_closes_the_program_on_no_other_screen(self) -> None:
+        for screen in set(UiScreen) - {UiScreen.COMPLETE}:
+            with self.subTest(screen=screen):
+                view_model = self.FakeViewModel(ScannerViewState(screen=screen))
+                self.assertFalse(InputController().handle_key("9", view_model))
+                self.assertFalse(view_model.state.closing)
 
     def test_no_digit_captures_a_page(self) -> None:
         """1.5 kept capture on the pedal and B/C/space so a keypress could not shoot."""
@@ -206,7 +241,13 @@ class KeypadTests(TestCase):
                 )
 
     def test_pan_digits_work_where_the_screen_does_not_claim_them(self) -> None:
-        view_model = self.FakeViewModel(ScannerViewState(screen=UiScreen.CAPTURE))
+        view_model = self.FakeViewModel(
+            ScannerViewState(
+                screen=UiScreen.CAPTURE,
+                even_preview=Picture("0.jpg", 1),
+                viewport=PreviewViewport(1.25),
+            )
+        )
         controller = InputController()
         self.assertTrue(controller.handle_key("8", view_model))
         self.assertTrue(controller.handle_key("4", view_model))
@@ -257,9 +298,25 @@ class ErrorLogTests(TestCase):
                     {"error": "odd camera returned no JPEG"},
                 )
             )
+            log(
+                ApplicationEvent(
+                    EventKind.OPERATION_FAILED,
+                    "Prepare failed",
+                    {
+                        "error": "prepare failed on: odd",
+                        "camera_failures": {"odd": {"error": "status 1"}},
+                        "program_output": "odd: ERROR: no lens",
+                    },
+                )
+            )
             lines = path.read_text(encoding="utf-8").splitlines()
 
-        self.assertEqual(len(lines), 2)
+        self.assertEqual(len(lines), 3)
+        self.assertTrue(
+            lines[2].endswith(
+                'prepare failed on: odd; {"odd": {"error": "status 1"}}; odd: ERROR: no lens'
+            )
+        )
         for line in lines:
             self.assertRegex(line, r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} -- ")
         self.assertTrue(lines[0].endswith("Capture started"))
@@ -380,7 +437,7 @@ class ApplicationSignalTests(TestCase):
             Path(directory),
             ScannerConfiguration({}),
             event_sink=events.append,
-            session_camera_discovery=lambda: cameras,
+            session_camera_discovery=lambda configuration: cameras,
         )
         return application, events
 
@@ -437,27 +494,17 @@ class DetailInspectionTests(TestCase):
 
         from pi_scan.application import PiScanApplication
         from pi_scan.cameras.chdk.transport import ChdkPtpTransport
-        from pi_scan.cameras.fake import FakeCamera
+        from pi_scan.cameras.fake import SimulatedCamera
         from pi_scan.domain.configuration import ScannerConfiguration
 
         buffer = io.BytesIO()
         Image.new("RGB", (3000, 2000), "white").save(buffer, format="JPEG")
         page = buffer.getvalue()
 
-        class PageCamera(FakeCamera):
-            def probe(self) -> None:
-                pass
-
-            def prepare(self) -> None:
-                pass
-
-            def autofocus_and_lock(self) -> None:
-                pass
-
         with tempfile.TemporaryDirectory() as directory:
             cameras = [
-                PageCamera("odd-serial", files={".jpg": page}),
-                PageCamera("even-serial", files={".jpg": page}),
+                SimulatedCamera("odd-serial", files={".jpg": page}),
+                SimulatedCamera("even-serial", files={".jpg": page}),
             ]
             events: list[ApplicationEvent] = []
             application = PiScanApplication(
@@ -465,15 +512,15 @@ class DetailInspectionTests(TestCase):
                 Path(directory),
                 ScannerConfiguration({}),
                 event_sink=events.append,
-                session_camera_discovery=lambda: cameras,
+                session_camera_discovery=lambda configuration: cameras,
             )
             application.initialize()
             application.prepare()
             application.focus()
             application.capture()
-            detail = application.inspect_detail(0.0, 0.0)
+            detail = application.inspect_detail(0.0, 0.0, (620, 130))
 
-            self.assertEqual((detail.even.width, detail.even.height), (1600, 1200))
+            self.assertEqual((detail.even.width, detail.even.height), (620, 130))
             self.assertTrue(detail.even.path.is_file())
             self.assertTrue(detail.odd.path.is_file())
 
@@ -548,6 +595,7 @@ class ViewStateTests(TestCase):
             ApplicationEvent(EventKind.UPDATE_APPLIED, "installed", {"version": "3.0"}),
         )
         self.assertIsNone(state.update_version)
+        self.assertTrue(state.closing)
 
     def test_turning_the_cameras_off_needs_a_chdk_camera_and_a_quiet_session(self) -> None:
         assigned = ApplicationEvent(
@@ -655,7 +703,7 @@ class FailureScreenTests(TestCase):
 
 
 class InputProfileTests(TestCase):
-    """1.5 shipped two images differing only in their Kivy input configuration."""
+    """1.5 shipped two images, one for a mouse and one for the official touchscreen."""
 
     class FakeConfig:
         def __init__(self) -> None:
@@ -683,22 +731,23 @@ class InputProfileTests(TestCase):
         self.assertEqual(config.settings[("modules", "touchring")], "show_cursor=true")
         self.assertNotIn(("input", "mtdev_%(name)s"), config.settings)
 
-    def test_touch_profile_matches_the_1_5_touch_image(self) -> None:
+    def test_touch_profile_matches_the_1_5_touch_image_apart_from_the_providers(self) -> None:
         config = self.applied("touch")
-        self.assertEqual(config.settings[("input", "mtdev_%(name)s")], "probesysfs,provider=mtdev")
-        self.assertEqual(config.settings[("input", "hid_%(name)s")], "probesysfs,provider=hidinput")
         self.assertEqual(config.settings[("kivy", "keyboard_mode")], "system")
         self.assertIn(("modules", "touchring"), config.removed)
         self.assertNotIn(("modules", "touchring"), config.settings)
 
-    def test_both_profiles_name_hidinput_rather_than_trusting_kivy_detection(self) -> None:
-        """Kivy adds provider=hidinput only if /opt/vc/include/bcm_host.h exists."""
-        for name in ("mouse", "touch"):
-            with self.subTest(profile=name):
-                config = self.applied(name)
-                self.assertEqual(
-                    config.settings[("input", "%(name)s")], "probesysfs,provider=hidinput"
-                )
+    def test_touch_profile_takes_a_touch_from_the_desktop_only(self) -> None:
+        """A provider that reads the touchscreen itself would deliver each touch twice."""
+        config = self.applied("touch")
+        providers = {
+            option: value
+            for (section, option), value in config.settings.items()
+            if section == "input"
+        }
+        self.assertEqual(providers, {"mouse": "mouse"})
+        # Kivy's own settings name such a provider.
+        self.assertIn(("input", "%(name)s"), config.removed)
 
     def test_the_default_is_the_mouse_profile(self) -> None:
         self.assertEqual(self.applied(None).settings, self.applied("mouse").settings)
@@ -714,3 +763,64 @@ class InputProfileTests(TestCase):
             encoding="utf-8"
         )
         self.assertIn("PI_SCAN_INPUT=mouse", environment)
+
+
+class DisplayProfileTests(TestCase):
+    """One codebase covers every Raspberry Pi; the session decides the profile."""
+
+    def selected(self, name, environment):
+        from pi_scan.ui.display_profiles import apply_display_profile, select_display_profile
+
+        chosen = dict(environment)
+        profile = select_display_profile(name, chosen)
+        apply_display_profile(profile, chosen)
+        return profile, chosen
+
+    def test_an_x11_session_is_detected_and_completed(self) -> None:
+        profile, environment = self.selected(None, {"XDG_SESSION_TYPE": "x11"})
+        self.assertEqual(profile.name, "x11")
+        self.assertEqual(environment["DISPLAY"], ":0")
+        self.assertEqual(environment["SDL_VIDEODRIVER"], "x11")
+
+    def test_a_wayland_session_is_detected_and_completed(self) -> None:
+        profile, environment = self.selected(
+            None, {"XDG_SESSION_TYPE": "wayland", "XDG_RUNTIME_DIR": "/run/user/1000"}
+        )
+        self.assertEqual(profile.name, "wayland")
+        self.assertEqual(environment["WAYLAND_DISPLAY"], "wayland-0")
+        # The second name serves a Kivy whose SDL2 has no Wayland support.
+        self.assertEqual(environment["SDL_VIDEODRIVER"], "wayland,x11")
+
+    def test_an_unknown_session_type_falls_back_to_x11(self) -> None:
+        profile, _ = self.selected(None, {"XDG_SESSION_TYPE": "tty"})
+        self.assertEqual(profile.name, "x11")
+        self.assertEqual(self.selected(None, {})[0].name, "x11")
+
+    def test_values_already_in_the_session_are_kept(self) -> None:
+        _, environment = self.selected(None, {"XDG_SESSION_TYPE": "x11", "DISPLAY": ":1"})
+        self.assertEqual(environment["DISPLAY"], ":1")
+
+    def test_a_wayland_session_without_a_runtime_directory_is_refused(self) -> None:
+        from pi_scan.ui.display_profiles import DisplayUnavailable
+
+        with self.assertRaisesRegex(DisplayUnavailable, "XDG_RUNTIME_DIR"):
+            self.selected("wayland", {})
+
+    def test_the_profile_can_be_forced_against_the_session_type(self) -> None:
+        profile, environment = self.selected(
+            "x11", {"XDG_SESSION_TYPE": "wayland", "DISPLAY": ":0"}
+        )
+        self.assertEqual(profile.name, "x11")
+        self.assertEqual(environment["SDL_VIDEODRIVER"], "x11")
+
+    def test_an_unknown_profile_is_refused(self) -> None:
+        from pi_scan.ui.display_profiles import select_display_profile
+
+        with self.assertRaisesRegex(ValueError, "unknown display profile"):
+            select_display_profile("mir", {})
+
+    def test_the_deployment_records_the_choice(self) -> None:
+        environment = (Path(__file__).parents[1] / "deploy" / "pi-scan.env").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("PI_SCAN_DISPLAY=", environment)

@@ -1,8 +1,10 @@
 """Bounded, rotated preview generation for completed scan pairs."""
 
 import os
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from uuid import uuid4
 
 from PIL import Image, ImageOps, UnidentifiedImageError
@@ -31,8 +33,10 @@ class PreviewPair:
 
 @dataclass(frozen=True, slots=True)
 class DetailPair:
-    even: PreviewImage
-    odd: PreviewImage
+    """The inspected window of each page. A page without a photograph has none."""
+
+    even: PreviewImage | None
+    odd: PreviewImage | None
 
 
 class PreviewGenerator:
@@ -61,33 +65,64 @@ class PreviewGenerator:
             ),
         )
 
-    def generate_detail(self, capture: CapturePairResult, centre_x: float, centre_y: float):
+    def generate_detail(
+        self,
+        capture: CapturePairResult,
+        centre_x: float,
+        centre_y: float,
+        size: tuple[int, int],
+    ) -> DetailPair:
         """Cut an unscaled window out of each captured page.
 
         The fitted preview is downsampled, so magnifying it cannot show whether
         the text is sharp. Pi Scan 1.5 solved that by displaying the capture at
         native resolution in tiles; this cuts one native-resolution window
         instead, which stays inside the texture limits of the Pi's GPU.
+
+        `size` is the place of the window on the screen, in pixels. A larger window
+        would be reduced to fit there, and one pixel of the page would no longer be
+        one pixel of the screen.
         """
+        photographs = {"even": _jpeg(capture.even_files), "odd": _jpeg(capture.odd_files)}
+        pages = (capture.even_page, capture.odd_page)
+        return self._generate_details(photographs, pages, centre_x, centre_y, size)
+
+    def generate_test_detail(
+        self,
+        sides: Collection[str],
+        centre_x: float,
+        centre_y: float,
+        size: tuple[int, int],
+    ) -> DetailPair:
+        """Cut the same window out of the test shots of these sides."""
+        photographs = {side: self._test_photograph(side) for side in sides}
+        return self._generate_details(photographs, (0, 1), centre_x, centre_y, size)
+
+    def _generate_details(
+        self,
+        photographs: Mapping[str, Path],
+        pages: tuple[int, int],
+        centre_x: float,
+        centre_y: float,
+        size: tuple[int, int],
+    ) -> DetailPair:
+        if size[0] <= 0 or size[1] <= 0:
+            raise ValueError("detail window must be positive")
+        window = (min(size[0], self.maximum_size[0]), min(size[1], self.maximum_size[1]))
+
+        def cut(
+            side: str, page: int, transpose: Image.Transpose, rotation_degrees: int
+        ) -> PreviewImage | None:
+            source = photographs.get(side)
+            if source is None:
+                return None
+            return self._generate_detail_page(
+                source, page, transpose, rotation_degrees, centre_x, centre_y, window, side
+            )
+
         return DetailPair(
-            even=self._generate_detail_page(
-                _jpeg(capture.even_files),
-                capture.even_page,
-                Image.Transpose.ROTATE_90,
-                90,
-                centre_x,
-                centre_y,
-                "even",
-            ),
-            odd=self._generate_detail_page(
-                _jpeg(capture.odd_files),
-                capture.odd_page,
-                Image.Transpose.ROTATE_270,
-                270,
-                centre_x,
-                centre_y,
-                "odd",
-            ),
+            even=cut("even", pages[0], Image.Transpose.ROTATE_90, 90),
+            odd=cut("odd", pages[1], Image.Transpose.ROTATE_270, 270),
         )
 
     def _generate_detail_page(
@@ -98,6 +133,7 @@ class PreviewGenerator:
         rotation_degrees: int,
         centre_x: float,
         centre_y: float,
+        window: tuple[int, int],
         side: str,
     ) -> PreviewImage:
         if not -1.0 <= centre_x <= 1.0 or not -1.0 <= centre_y <= 1.0:
@@ -114,7 +150,7 @@ class PreviewGenerator:
                 image = ImageOps.exif_transpose(opened)
                 image.load()
                 image = image.transpose(transpose)
-                image = image.crop(_detail_box(image.size, self.maximum_size, centre_x, centre_y))
+                image = image.crop(_detail_box(image.size, window, centre_x, centre_y))
                 if image.mode != "RGB":
                     image = image.convert("RGB")
                 image.save(temporary, format="JPEG", quality=92)
@@ -134,19 +170,63 @@ class PreviewGenerator:
         *,
         side: str,
     ) -> PreviewImage:
+        """Make the picture of a test shot, and take the photograph over to cut details from."""
         if side == "even":
             transpose, degrees, page = Image.Transpose.ROTATE_90, 90, 0
         elif side == "odd":
             transpose, degrees, page = Image.Transpose.ROTATE_270, 270, 1
         else:
             raise ValueError("test preview side must be even or odd")
-        return self._generate_page(
+        preview = self._generate_page(
             source,
             page,
             transpose,
             degrees,
             target_name=f"test-{side}.jpg",
         )
+        try:
+            os.replace(source, self._test_photograph(side))
+        except OSError as error:
+            raise PreviewError(f"failed to keep the test photograph {source}: {error}") from error
+        return preview
+
+    def _test_photograph(self, side: str) -> Path:
+        """The place of the photograph of a test shot, as the camera delivered it."""
+        return self.directory / f"test-{side}-original.jpg"
+
+    def swap_tests(self, previews: Mapping[str, PreviewImage]) -> dict[str, PreviewImage]:
+        """Give each test picture to the other side.
+
+        The pages of the two sides are turned in opposite directions, so a picture that
+        changes sides is turned by 180 degrees.
+        """
+        if not previews:
+            return {}
+        swapped: dict[str, PreviewImage] = {}
+        try:
+            # The files of the two sides exchange their names.
+            with TemporaryDirectory(prefix=".pi-scan-test-", dir=self.directory) as directory:
+                files = {
+                    side: [
+                        path.replace(Path(directory) / path.name)
+                        for path in (preview.path, self._test_photograph(side))
+                    ]
+                    for side, preview in previews.items()
+                }
+                for side, preview in previews.items():
+                    other = "odd" if side == "even" else "even"
+                    picture, photograph = files[side]
+                    photograph.replace(self._test_photograph(other))
+                    swapped[other] = self._generate_page(
+                        picture,
+                        1 - preview.page,
+                        Image.Transpose.ROTATE_180,
+                        (preview.rotation_degrees + 180) % 360,
+                        target_name=f"test-{other}.jpg",
+                    )
+        except OSError as error:
+            raise PreviewError(f"failed to swap the test previews: {error}") from error
+        return swapped
 
     def _generate_page(
         self,

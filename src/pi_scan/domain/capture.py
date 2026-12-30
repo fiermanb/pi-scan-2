@@ -10,6 +10,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from pi_scan.cameras.base import CAPTURE_IMAGE_SUFFIXES, Camera
+from pi_scan.durability import sync_directory, sync_file
 
 
 class CapturePairError(RuntimeError):
@@ -48,8 +49,8 @@ class CaptureCoordinator:
     ) -> None:
         self.even_camera = even_camera
         self.odd_camera = odd_camera
-        self._file_sync = file_sync or _sync_file
-        self._directory_sync = directory_sync or _sync_directory
+        self._file_sync = file_sync or sync_file
+        self._directory_sync = directory_sync or sync_directory
 
     def capture_pair(self, image_directory: Path, even_page: int) -> CapturePairResult:
         if even_page < 0 or even_page % 2:
@@ -84,6 +85,10 @@ class CaptureCoordinator:
         finally:
             if not preserve_staging:
                 shutil.rmtree(staging, ignore_errors=True)
+                # On a FAT file system the staging folder still names the published files
+                # until its removal is on the disk.
+                with suppress(OSError):
+                    self._directory_sync(image_directory)
 
     def _capture_to_staging(
         self, cameras: dict[str, Camera], staging: Path
@@ -141,11 +146,12 @@ class CaptureCoordinator:
         return [(path, output / f"{page:04d}{_published_suffix(path)}") for path in paths]
 
     def _commit(self, files: tuple[tuple[Path, Path], ...], staging: Path) -> None:
+        image_directory = files[0][1].parent
         backup_directory = staging / "backups"
-        backup_directory.mkdir()
         backups: list[tuple[Path, Path]] = []
         committed: list[Path] = []
         try:
+            backup_directory.mkdir()
             for source, _ in files:
                 self._file_sync(source)
             for _, target in files:
@@ -153,10 +159,18 @@ class CaptureCoordinator:
                     backup = backup_directory / f"{len(backups)}-{target.name}"
                     os.replace(target, backup)
                     backups.append((backup, target))
+            if backups:
+                # The old pages are complete on the disk before new ones take their places.
+                for backup, _ in backups:
+                    self._file_sync(backup)
+                for directory in (backup_directory, staging, image_directory):
+                    self._directory_sync(directory)
             for source, target in files:
                 os.replace(source, target)
                 committed.append(target)
-            self._directory_sync(files[0][1].parent)
+            for target in committed:
+                self._file_sync(target)
+            self._directory_sync(image_directory)
         except BaseException as error:
             rollback_failures: dict[str, Exception] = {}
             for target in reversed(committed):
@@ -169,36 +183,21 @@ class CaptureCoordinator:
                     os.replace(backup, target)
                 except OSError as rollback_error:
                     rollback_failures[f"restore:{target.name}"] = rollback_error
+                else:
+                    with suppress(OSError):
+                        self._file_sync(target)
             with suppress(OSError):
-                self._directory_sync(files[0][1].parent)
+                self._directory_sync(image_directory)
             if rollback_failures:
                 raise CapturePairError(
                     f"failed to commit captured files and rollback was incomplete; "
-                    f"recovery files preserved at {staging}",
+                    f"recovery files preserved at {staging}: {error}",
                     rollback_failures,
                     recovery_directory=staging,
                 ) from error
-            raise CapturePairError("failed to commit captured files") from error
-
-
-def _sync_file(path: Path) -> None:
-    """Flush file contents before its staging name is atomically published."""
-    with path.open("r+b") as stream:
-        os.fsync(stream.fileno())
+            raise CapturePairError(f"failed to commit captured files: {error}") from error
 
 
 def _published_suffix(path: Path) -> str:
     suffix = path.suffix.lower()
     return ".jpg" if suffix == ".jpeg" else suffix
-
-
-def _sync_directory(path: Path) -> None:
-    """Flush directory entries on POSIX; Windows has no equivalent directory handle."""
-    if os.name != "posix":
-        return
-    flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
-    descriptor = os.open(path, flags)
-    try:
-        os.fsync(descriptor)
-    finally:
-        os.close(descriptor)

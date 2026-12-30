@@ -10,7 +10,12 @@ The same choice is kept here, made at deployment time, but applied to Kivy's
 configuration object before the window exists rather than written into a user's
 home directory. Kivy defaults `%(name)s` to a bare `probesysfs` unless it finds
 `/opt/vc/include/bcm_host.h`, a path that no longer exists on 64-bit Raspberry
-Pi OS, so both profiles name `provider=hidinput` explicitly as 1.5 did.
+Pi OS, so the mouse profile names `provider=hidinput` explicitly as 1.5 did.
+
+The 1.5 images had no desktop, and Kivy read the touchscreen itself. A desktop
+passes each touch to the window as a mouse click. A provider that also reads the
+touchscreen would deliver the same touch a second time, and every button would
+act twice, so the touch profile has none.
 """
 
 from dataclasses import dataclass, field
@@ -33,6 +38,7 @@ class InputProfile:
     keyboard_mode: str
     touchring: bool
     removed_modules: tuple[str, ...] = field(default=("touchring",))
+    removed_providers: tuple[str, ...] = ()
 
 
 MOUSE = InputProfile(
@@ -48,15 +54,11 @@ MOUSE = InputProfile(
 
 TOUCH = InputProfile(
     name="touch",
-    description="official Raspberry Pi touchscreen",
-    providers={
-        "mouse": "mouse",
-        "%(name)s": "probesysfs,provider=hidinput",
-        "mtdev_%(name)s": "probesysfs,provider=mtdev",
-        "hid_%(name)s": "probesysfs,provider=hidinput",
-    },
+    description="touchscreen, such as the official one of Raspberry Pi",
+    providers={"mouse": "mouse"},
     keyboard_mode="system",
     touchring=False,
+    removed_providers=("%(name)s",),
 )
 
 PROFILES: dict[str, InputProfile] = {profile.name: profile for profile in (MOUSE, TOUCH)}
@@ -77,6 +79,8 @@ def apply_input_profile(profile: InputProfile, config: ConfigurationTarget) -> N
     """Configure Kivy for one profile. Must run before the window is created."""
     for option, value in profile.providers.items():
         config.set("input", option, value)
+    for option in profile.removed_providers:
+        config.remove_option("input", option)
     config.set("kivy", "keyboard_mode", profile.keyboard_mode)
     if profile.touchring:
         config.set("modules", "touchring", "show_cursor=true")

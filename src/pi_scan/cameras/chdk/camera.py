@@ -10,6 +10,7 @@ from uuid import uuid4
 
 from pi_scan.cameras.base import CameraIdentity
 from pi_scan.domain.configuration import LEGACY_ZOOM_CHOICES, CameraConfiguration
+from pi_scan.durability import sync_directory, sync_file
 
 from .errors import ChdkCaptureError, ChdkDiagnosticError
 from .models import ChdkDevice
@@ -100,10 +101,27 @@ class ChdkCamera:
         self.device = device
         self.transport = transport
         self.settings = settings or ChdkCaptureSettings()
+        self._focused_zoom: str | None = None
 
     @property
     def identity(self) -> CameraIdentity:
         return self.device.identity
+
+    @property
+    def holds_focus(self) -> bool:
+        """Whether the focus is locked for the zoom that is chosen now."""
+        return self._focused_zoom == self.settings.zoom
+
+    def continue_from(self, earlier: object) -> None:
+        """Go on with the focus of an earlier object for this camera.
+
+        A camera that was switched off or unplugged comes back with another device number
+        on its bus, and without its focus.
+        """
+        if isinstance(earlier, ChdkCamera) and (
+            earlier.device.connection == self.device.connection
+        ):
+            self._focused_zoom = earlier._focused_zoom
 
     def probe(self) -> None:
         """Verify that the selected camera accepts CHDK Lua commands."""
@@ -116,7 +134,11 @@ class ChdkCamera:
         self.settings = settings
 
     def prepare(self) -> int:
-        """Apply the legacy appliance's required CHDK shooting configuration."""
+        """Apply the legacy appliance's required CHDK shooting configuration.
+
+        The camera focuses by itself again until autofocus_and_lock.
+        """
+        self._focused_zoom = None
         query = self.transport.run(
             ["rec", "=return get_zoom_steps()"],
             connection=self.device.connection,
@@ -125,6 +147,7 @@ class ChdkCamera:
         white_balance = 4 if _numeric_product_id(self.device.product_id) == 12970 else 3
         script = (
             "=enter_alt(); sleep(50); set_capture_mode(2); sleep(50); "
+            "set_aflock(0); sleep(50); "
             "props=require('propcase'); set_prop(props.FLASH_MODE,2); "
             f"set_zoom({step}); sleep(250); set_nd_filter(2); "
             f"set_prop(props.WB_MODE,{white_balance}); "
@@ -135,6 +158,7 @@ class ChdkCamera:
 
     def set_focus_lock(self, locked: bool) -> None:
         value = 1 if locked else 0
+        self._focused_zoom = None
         self.transport.run(
             [f"=set_aflock({value}); return true"],
             connection=self.device.connection,
@@ -142,6 +166,7 @@ class ChdkCamera:
 
     def autofocus_and_lock(self) -> None:
         """Run autofocus against the platen and retain that focus for scanning."""
+        self._focused_zoom = None
         self.transport.run(
             [
                 "=set_aflock(0); sleep(50); press('shoot_half'); sleep(500); "
@@ -149,10 +174,12 @@ class ChdkCamera:
             ],
             connection=self.device.connection,
         )
+        self._focused_zoom = self.settings.zoom
 
     def set_zoom(self, step: int) -> None:
         if step < 0:
             raise ValueError("zoom step cannot be negative")
+        self._focused_zoom = None
         self.transport.run(
             [f"=set_zoom({step}); return get_zoom()"],
             connection=self.device.connection,
@@ -193,6 +220,7 @@ class ChdkCamera:
 
     def power_off(self) -> None:
         """Press the camera's power button over PTP, as Pi Scan 1.5 did."""
+        self._focused_zoom = None
         self.transport.run(
             ['=post_levent_to_ui("PressPowerButton"); return true'],
             connection=self.device.connection,
@@ -217,9 +245,10 @@ class ChdkCamera:
             )
             if not temporary.is_file() or temporary.stat().st_size == 0:
                 raise ChdkDiagnosticError("chdkptp reported success but produced no camera ROM log")
-            with temporary.open("r+b") as stream:
-                os.fsync(stream.fileno())
+            sync_file(temporary)
             os.replace(temporary, destination)
+            sync_file(destination)
+            sync_directory(destination.parent)
             return destination
         except BaseException:
             operation_failed = True

@@ -27,7 +27,7 @@ class ChdkTransportTests(TestCase):
         transport = ChdkPtpTransport("chdkptp", timeout_seconds=12)
 
         result = transport.run(
-            ["=return get_buildinfo()"],
+            ["rec", "=return get_buildinfo()"],
             connection=ChdkConnection("bus-0", "device-1"),
         )
 
@@ -37,7 +37,8 @@ class ChdkTransportTests(TestCase):
                 "chdkptp",
                 "-r",
                 "-c-b=bus%-0 -d=device%-1",
-                "-e=return get_buildinfo()",
+                "-e=rec",
+                "-e==return get_buildinfo()",
             ],
             capture_output=True,
             text=True,

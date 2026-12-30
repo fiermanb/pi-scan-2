@@ -1,4 +1,5 @@
 from threading import Event
+from time import monotonic, sleep
 from unittest import TestCase
 
 from pi_scan.commands import (
@@ -64,6 +65,34 @@ class ApplicationCommandRunnerTests(TestCase):
             )
         finally:
             application.release.set()
+            runner.shutdown()
+
+    def test_an_action_follows_what_comes_before_it_and_not_a_failure(self) -> None:
+        application = BlockingApplication()
+        runner = ApplicationCommandRunner(application)
+
+        def settled() -> bool:
+            deadline = monotonic() + 2
+            while runner.busy and monotonic() < deadline:
+                sleep(0.001)
+            return not runner.busy
+
+        def fail() -> None:
+            raise OSError("media failed")
+
+        try:
+            first = runner.submit(
+                ApplicationCommand.PREPARE, before=lambda: application.calls.append("settings")
+            )
+            self.assertEqual(first.result(timeout=1), "prepared")
+            self.assertEqual(application.calls, ["settings", "prepare"])
+            self.assertTrue(settled())
+            second = runner.submit(ApplicationCommand.PREPARE, before=fail)
+            with self.assertRaisesRegex(OSError, "media failed"):
+                second.result(timeout=1)
+            self.assertEqual(application.calls, ["settings", "prepare"])
+            self.assertTrue(settled())
+        finally:
             runner.shutdown()
 
     def test_rejects_commands_after_shutdown(self) -> None:

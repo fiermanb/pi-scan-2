@@ -1,3 +1,5 @@
+import configparser
+import shlex
 from pathlib import Path
 
 ROOT = Path(__file__).parents[1]
@@ -7,33 +9,52 @@ def test_linux_and_python_files_are_pinned_to_lf_line_endings():
     attributes = (ROOT / ".gitattributes").read_text(encoding="utf-8")
     assert ".gitattributes text eol=lf" in attributes
     assert ".gitignore text eol=lf" in attributes
-    for pattern in ("*.py", "*.toml", "*.yml", "*.sh", "*.service", "*.rules", "*.env"):
+    for pattern in ("*.py", "*.toml", "*.yml", "*.sh", "*.desktop", "*.rules", "*.env"):
         assert f"{pattern} text eol=lf" in attributes
 
 
-def test_systemd_unit_runs_hardware_mode_as_unprivileged_user():
-    unit = (ROOT / "deploy" / "pi-scan.service").read_text(encoding="utf-8")
-    assert "User=@PI_SCAN_USER@" in unit
-    assert "Group=pi-scan" in unit
-    assert "Group=@PI_SCAN_USER@" not in unit
-    assert "SupplementaryGroups=gpio plugdev" in unit
-    assert "ExecStart=/opt/pi-scan/venv/bin/pi-scan-ui --hardware" in unit
-    assert "Environment=XAUTHORITY=%h/.Xauthority" in unit
-    assert "Restart=on-failure" in unit
-    assert "Restart=always" not in unit
+def test_desktop_entry_runs_hardware_mode_with_the_settings_of_the_console():
+    parser = configparser.ConfigParser(interpolation=None)
+    parser.optionxform = str
+    parser.read_string((ROOT / "deploy" / "pi-scan.desktop").read_text(encoding="utf-8"))
+    entry = parser["Desktop Entry"]
+    assert entry["Type"] == "Application"
+    assert entry["Name"] == "Pi Scan"
+    assert entry["Terminal"] == "false"
+    # A percent sign is a code of the desktop, such as %f for the name of a file.
+    assert "%" not in entry["Exec"]
+    program, option, script = shlex.split(entry["Exec"])
+    assert (program, option) == ("sh", "-c")
+    steps = [step.strip() for step in script.split(";")]
+    # The first step exports the settings, so that they reach the program.
+    assert steps[:2] == ["set -a", ". /etc/default/pi-scan"]
+    assert "KCFG_GRAPHICS_FULLSCREEN=auto" in steps
+    assert steps[-1] == "exec /opt/pi-scan/venv/bin/pi-scan-ui --hardware"
 
 
-def test_deployment_templates_declare_the_x11_assumption():
+def test_settings_file_holds_assignments_for_the_shell():
+    """The desktop entry reads the file with the shell, and the session knows the display."""
     environment = (ROOT / "deploy" / "pi-scan.env").read_text(encoding="utf-8")
-    assert "DISPLAY=:0" in environment
-    assert "Wayland" in environment
-    unit = (ROOT / "deploy" / "pi-scan.service").read_text(encoding="utf-8")
-    assert "X11 session assumed" in unit
+    settings = [line for line in environment.splitlines() if line and not line.startswith("#")]
+    assert settings == [
+        "PI_SCAN_DISPLAY=x11",
+        "PI_SCAN_INPUT=mouse",
+        "PI_SCAN_CAMERA_ERRORS=show",
+        "PI_SCAN_PEDAL=on",
+    ]
+
+
+def test_deployment_guide_describes_the_display_servers():
     readme = (ROOT / "deploy" / "README.md").read_text(encoding="utf-8")
     assert "## Display server" in readme
     assert "labwc" in readme
-    assert "None of this has been run" in readme
     assert "Raspberry Pi 5" in readme
+
+
+def test_both_display_profiles_are_reachable_from_the_deployment():
+    environment = (ROOT / "deploy" / "pi-scan.env").read_text(encoding="utf-8")
+    for profile in ("x11", "wayland", "auto"):
+        assert profile in environment, profile
 
 
 # Any of these says the same thing; pinning one spelling would fail the next
@@ -69,20 +90,53 @@ def test_udev_rules_are_group_scoped_not_world_writable():
     assert 'ENV{ID_GPHOTO2}=="1"' in rules
 
 
-def test_installer_does_not_enable_service_before_manual_policy_review():
+def test_installer_checks_its_preconditions_before_it_changes_the_system():
     installer = (ROOT / "deploy" / "install.sh").read_text(encoding="utf-8")
-    assert 'if [ "$(id -u)" -ne 0 ]' in installer
-    assert "*[!A-Za-z0-9_.-]*)" in installer
-    assert 'echo "invalid appliance user name:' in installer
-    assert "for required_command in python3.13 chdkptp lsblk udisksctl" in installer
-    assert 'command -v "$required_command"' in installer
+    checks = (
+        'if [ "$(id -u)" -ne 0 ]',
+        "*[!A-Za-z0-9_.-]*)",
+        'echo "invalid appliance user name:',
+        "for required_command in python3.13 chdkptp lsblk udisksctl",
+        'command -v "$required_command"',
+        'echo "unknown appliance user:',
+    )
+    for check in checks:
+        assert installer.index(check) < installer.index("groupadd"), check
     assert "python3.13 -m venv" in installer
-    assert 'pi-scan.service" \\\n    > /etc/systemd/system/pi-scan.service' in installer
     assert '99-pi-scan.rules" \\\n    /etc/udev/rules.d/99-pi-scan.rules' in installer
-    assert 'pi-scan.service" +' not in installer
-    assert '99-pi-scan.rules" +' not in installer
-    assert installer.count("systemctl enable --now") == 1
-    assert 'echo "Then enable it with:' in installer
+
+
+def test_installer_starts_pi_scan_from_the_desktop_session():
+    """UDisks lets only a program of that session eject the scan disk without a password."""
+    installer = (ROOT / "deploy" / "install.sh").read_text(encoding="utf-8")
+    assert '"$repo_root/deploy/pi-scan.desktop"' in installer
+    assert 'desktop_entry="$account_home/.local/share/applications/pi-scan.desktop"' in installer
+    assert 'autostart_entry="$account_home/.config/autostart/pi-scan.desktop"' in installer
+    # Files that root creates in a home folder would not belong to the account.
+    assert 'runuser -u "$pi_scan_user" -- "$@"' in installer
+    for step in ("mkdir -p", 'tee "$desktop_entry"', 'ln -sfn "$desktop_entry"'):
+        assert f"as_user {step}" in installer
+
+
+def test_installer_removes_the_service_of_an_earlier_installation():
+    """A service would start a second Pi Scan beside the one of the desktop."""
+    installer = (ROOT / "deploy" / "install.sh").read_text(encoding="utf-8")
+    assert "systemctl disable --now pi-scan.service" in installer
+    assert "rm -f /etc/systemd/system/pi-scan.service" in installer
+    assert "systemctl enable" not in installer
+    assert not list((ROOT / "deploy").glob("*.service"))
+
+
+def test_installer_keeps_the_settings_of_the_console():
+    installer = (ROOT / "deploy" / "install.sh").read_text(encoding="utf-8")
+    kept = installer.index("if [ -e /etc/default/pi-scan ]; then")
+    assert kept < installer.index('"$repo_root/deploy/pi-scan.env" /etc/default/pi-scan')
+
+
+def test_installer_lets_the_account_install_an_update_from_the_scan_disk():
+    installer = (ROOT / "deploy" / "install.sh").read_text(encoding="utf-8")
+    given = installer.index('chown -R "$pi_scan_user" "$install_root/venv"')
+    assert given > installer.rindex("-m pip install")
 
 
 def test_python313_ci_checks_rewrite_without_parsing_legacy_python2():
@@ -96,7 +150,7 @@ def test_python313_ci_checks_rewrite_without_parsing_legacy_python2():
     assert "compileall -q src/pi_scan tests" in workflow
     assert "python -m build" in workflow
     assert "tar -tzf dist/*.tar.gz | grep -q '/deploy/install.sh$'" in workflow
-    assert "tar -tzf dist/*.tar.gz | grep -q '/deploy/pi-scan.service$'" in workflow
+    assert "tar -tzf dist/*.tar.gz | grep -q '/deploy/pi-scan.desktop$'" in workflow
     assert "tar -tzf dist/*.tar.gz | grep -q '/MIGRATION.md$'" in workflow
     assert "pip install --force-reinstall --no-deps dist/*.whl" in workflow
     assert "pi-scan-sim --output wheel-smoke-scans --pairs 1 --dng --quiet" in workflow
@@ -110,6 +164,7 @@ def test_python313_ci_checks_rewrite_without_parsing_legacy_python2():
 
 def test_source_manifest_includes_appliance_deployment_templates():
     manifest = (ROOT / "MANIFEST.in").read_text(encoding="utf-8")
+    assert "include CAMERAS.md" in manifest
     assert "include CHANGELOG.md" in manifest
     assert "include MIGRATION.md" in manifest
     assert "include RELEASE_CHECKLIST.md" in manifest

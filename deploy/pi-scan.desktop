@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Pi Scan
+Comment=Book scanner
+Exec=sh -c "set -a; . /etc/default/pi-scan; KCFG_GRAPHICS_FULLSCREEN=auto; exec /opt/pi-scan/venv/bin/pi-scan-ui --hardware"
+Icon=scanner
+Terminal=false
+Categories=Graphics;

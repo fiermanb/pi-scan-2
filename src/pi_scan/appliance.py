@@ -1,8 +1,8 @@
 """Composition root for a physical Pi Scan appliance."""
 
 import os
-from collections.abc import Callable
-from contextlib import suppress
+from collections.abc import Callable, Generator
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -31,14 +31,17 @@ from pi_scan.domain.configuration import (
     ScannerConfiguration,
     load_legacy_configuration,
 )
-from pi_scan.domain.session import SessionCamera
-from pi_scan.events import ApplicationEvent, EventKind, JsonValue
+from pi_scan.domain.session import CameraSetup, SessionCamera, SessionState
+from pi_scan.events import ApplicationEvent, EventKind, JsonValue, program_output
 from pi_scan.preview import PreviewGenerator
 from pi_scan.storage import (
     RemovableStorage,
     StorageCapacityGuard,
     StorageError,
+    StorageExchanged,
+    StorageMark,
     StorageVolume,
+    StorageWaitCancelled,
     StorageWaiter,
     StorageWaitStatus,
 )
@@ -69,30 +72,38 @@ def _verify_writable_storage(root: Path) -> None:
         raise StorageError(f"removable storage is not writable: {root}: {error}") from error
 
 
+def _while_present(mark: StorageMark, sink: EventSink) -> EventSink:
+    """Pass events on to a file on the scan media, but not when other media are in their place."""
+
+    def deliver(event: ApplicationEvent) -> None:
+        if mark.is_present():
+            sink(event)
+
+    return deliver
+
+
 class PhysicalCameraDiscovery:
     """Create session cameras from CHDK first, then optional gPhoto2 devices."""
 
     def __init__(
         self,
-        configuration: ScannerConfiguration,
         *,
         chdk_transport: ChdkPtpTransport,
         gphoto_transport: GphotoTransport | None = None,
         event_sink: EventSink = _ignore_event,
     ) -> None:
-        self.configuration = configuration
         self.chdk_transport = chdk_transport
         self.gphoto_transport = gphoto_transport
         self.event_sink = event_sink
 
-    def discover(self) -> tuple[SessionCamera, ...]:
+    def discover(self, configuration: ScannerConfiguration) -> tuple[SessionCamera, ...]:
         cameras: list[SessionCamera] = []
         for device in discover_chdk(
             self.chdk_transport,
             warning_sink=self._chdk_device_warning,
         ):
             settings = capture_settings_from_legacy(
-                self.configuration.camera(device.identity.identifier)
+                configuration.camera(device.identity.identifier)
             )
             cameras.append(ChdkCamera(device, self.chdk_transport, settings=settings))
         # Pi Scan 1.5 fell back to gPhoto2 only when no CHDK camera answered, so a
@@ -112,7 +123,8 @@ class PhysicalCameraDiscovery:
                             "component": "gphoto2",
                             "error_type": type(error).__name__,
                             "error": str(error),
-                        },
+                        }
+                        | program_output(error),
                     )
                 )
                 devices = ()
@@ -163,7 +175,8 @@ class PhysicalCameraDiscovery:
                     "port": port,
                     "error_type": type(error).__name__,
                     "error": str(error),
-                },
+                }
+                | program_output(error),
             )
         )
 
@@ -173,6 +186,7 @@ class ApplianceRuntime:
     application: PiScanApplication
     storage: RemovableStorage
     volume: StorageVolume
+    mark: StorageMark
     configuration_path: Path
     diagnostics_path: Path
     update_package: UpdatePackage | None = None
@@ -182,15 +196,31 @@ class ApplianceRuntime:
     sleeper: Callable[[float], None] = sleep
     _ejected: bool = field(default=False, init=False)
 
+    def attached_volume(self) -> StorageVolume | None:
+        """The scan media under their present device name, or nothing when they are absent.
+
+        A stick that was pulled out and put back can have received another name.
+        """
+        try:
+            volumes = self.storage.discover()
+        except StorageError:
+            return self.volume
+        for volume in volumes:
+            if set(volume.mount_points) & set(self.volume.mount_points):
+                return volume
+        attached = {volume.device_path for volume in volumes}
+        return self.volume if self.volume.device_path in attached else None
+
     def eject(self) -> None:
         """Eject the scan media, forcing the unmount once 1.5's grace period expires."""
         if self._ejected:
             return
+        volume = self.attached_volume() or self.volume
         deadline = self.clock() + self.force_eject_after
         last_error: StorageError | None = None
         while self.clock() < deadline:
             try:
-                self.storage.eject(self.volume)
+                self.storage.eject(volume)
             except StorageError as error:
                 last_error = error
                 self.sleeper(self.retry_interval)
@@ -199,13 +229,13 @@ class ApplianceRuntime:
                 return
         forced_error: StorageError | None = None
         try:
-            self.storage.unmount(self.volume, force=True)
+            self.storage.unmount(volume, force=True)
         except StorageError as error:
             # An earlier attempt may already have unmounted the filesystem and
             # failed at the power-off, so the power-off is still owed a try.
             forced_error = error
         try:
-            self.storage.eject(self.volume)
+            self.storage.eject(volume)
         except StorageError as error:
             raise StorageError(
                 f"could not eject removable storage after {self.force_eject_after:g}s, "
@@ -244,56 +274,72 @@ class HardwareApplication:
         self.sleeper = sleeper
         self.waiter = waiter or StorageWaiter(storage, status_sink=self._storage_status)
         self.runtime: ApplianceRuntime | None = None
+        self._setup: CameraSetup | None = None
         self._closed = False
 
     def initialize(self):
+        """Find the scan media and both cameras.
+
+        A start that failed may be repeated, and a finished book may be followed by the
+        next one. Both begin with the scan media again, because the operator may have
+        exchanged it. A session also ends when other scan media are found in its place.
+        The next session goes on with the cameras as the one before it used them.
+        """
         if self._closed:
             raise ApplianceStartupError("hardware application is closed")
-        if self.runtime is not None:
+        session = None if self.runtime is None else self.runtime.application.session
+        if session is not None and session.state is not SessionState.COMPLETE:
             raise ApplianceStartupError("hardware application is already initialized")
-        selected = self.waiter.wait(timeout=self.storage_timeout)
-        self.runtime = create_appliance(
-            self.storage,
-            selected_volume=selected,
-            chdk_transport=self.chdk_transport,
-            gphoto_transport=self.gphoto_transport,
-            event_sink=self.event_sink,
-            minimum_free_bytes=self.minimum_free_bytes,
-            force_eject_after=self.force_eject_after,
-            retry_interval=self.retry_interval,
-            clock=self.clock,
-            sleeper=self.sleeper,
-        )
+        with self._failure_reported("initialize"):
+            selected = self.waiter.wait(timeout=self.storage_timeout)
+            # create_appliance ejects the media itself when it fails.
+            self._end_session()
+            self.runtime = create_appliance(
+                self.storage,
+                selected_volume=selected,
+                chdk_transport=self.chdk_transport,
+                gphoto_transport=self.gphoto_transport,
+                event_sink=self.event_sink,
+                minimum_free_bytes=self.minimum_free_bytes,
+                force_eject_after=self.force_eject_after,
+                retry_interval=self.retry_interval,
+                clock=self.clock,
+                sleeper=self.sleeper,
+                earlier=self._setup,
+            )
         return self.runtime.application.initialize()
 
     def prepare(self):
-        return self._application().prepare()
+        return self._with_storage("prepare").prepare()
+
+    def keep_focus(self):
+        return self._with_storage("keep_focus").keep_focus()
 
     def focus(self):
-        return self._application().focus()
+        return self._with_storage("focus").focus()
 
     def dismiss_failure(self):
         return self._application().dismiss_failure()
 
     def recover(self):
-        return self._application().recover()
+        return self._with_storage("recover").recover()
 
     def swap_cameras(self):
-        return self._application().swap_cameras()
+        return self._with_storage("swap_cameras").swap_cameras()
 
     def turn_off_cameras(self):
         return self._application().turn_off_cameras()
 
     def apply_update(self) -> str:
         """Install an update carried on the scan media, then eject it."""
-        self._application()
-        if self.runtime is None:  # Kept explicit for strict type narrowing.
-            raise ApplianceStartupError("hardware application is not initialized")
-        package = self.runtime.update_package
+        self._with_storage("update")
+        runtime = self._current_runtime()
+        package = runtime.update_package
         if package is None:
             raise ApplianceStartupError("no application update is present on the scan media")
-        installed = apply_update(package)
-        self.runtime.eject()
+        with self._failure_reported("update"):
+            installed = apply_update(package)
+            runtime.eject()
         self.event_sink(
             ApplicationEvent(
                 EventKind.UPDATE_APPLIED,
@@ -304,17 +350,23 @@ class HardwareApplication:
         return package.version
 
     def capture(self):
-        return self._application().capture()
+        return self._with_storage("capture").capture()
 
     def rescan(self):
-        return self._application().rescan()
+        return self._with_storage("rescan").rescan()
 
     def finish(self):
-        application = self._application()
+        application = self._with_storage("finish")
         application.ensure_can_finish()
-        if self.runtime is None:  # Kept explicit for strict type narrowing.
-            raise ApplianceStartupError("hardware application is not initialized")
-        self.runtime.eject()
+        self.event_sink(
+            ApplicationEvent(
+                EventKind.OPERATION_STARTED,
+                "Ejecting storage; do not remove it yet",
+                {"operation": "eject"},
+            )
+        )
+        with self._failure_reported("finish"):
+            self._current_runtime().eject()
         return application.finish()
 
     def configure_camera(
@@ -324,20 +376,26 @@ class HardwareApplication:
         zoom: str | None = None,
         shutter: str | None = None,
     ):
-        return self._application().configure_camera(
+        application = self._application()
+        if not application.has_settings(identifier, zoom=zoom, shutter=shutter):
+            application = self._with_storage("configure_camera")
+        return application.configure_camera(
             identifier,
             zoom=zoom,
             shutter=shutter,
         )
 
     def test_capture(self, identifier: str):
-        return self._application().test_capture(identifier)
+        return self._with_storage("test_capture").test_capture(identifier)
 
-    def inspect_detail(self, centre_x: float, centre_y: float):
-        return self._application().inspect_detail(centre_x, centre_y)
+    def test_cameras(self):
+        return self._with_storage("test_capture").test_cameras()
+
+    def inspect_detail(self, centre_x: float, centre_y: float, size: tuple[int, int]):
+        return self._with_storage("inspect_detail").inspect_detail(centre_x, centre_y, size)
 
     def save_debug_logs(self):
-        return self._application().save_debug_logs()
+        return self._with_storage("debug_log").save_debug_logs()
 
     def cancel_startup(self) -> None:
         self.waiter.cancel()
@@ -347,10 +405,11 @@ class HardwareApplication:
             return
         self._closed = True
         self.cancel_startup()
-        if self.runtime is None:
+        runtime = self.runtime
+        if runtime is None or not runtime.mark.is_present() or runtime.attached_volume() is None:
             return
         try:
-            self.runtime.eject()
+            runtime.eject()
         except StorageError as error:
             # Shutdown has no caller left to retry, so report and continue.
             self.event_sink(
@@ -361,12 +420,62 @@ class HardwareApplication:
                 )
             )
 
-    def _application(self) -> PiScanApplication:
+    @contextmanager
+    def _failure_reported(self, operation: str) -> Generator[None]:
+        """Report a failure of the appliance itself; the application reports its own."""
+        try:
+            yield
+        except StorageWaitCancelled:
+            raise
+        except Exception as error:
+            self.event_sink(
+                ApplicationEvent(
+                    EventKind.OPERATION_FAILED,
+                    f"{operation.capitalize()} failed",
+                    {
+                        "operation": operation,
+                        "error_type": type(error).__name__,
+                        "error": str(error),
+                    }
+                    | program_output(error),
+                )
+            )
+            raise
+
+    def _current_runtime(self) -> ApplianceRuntime:
         if self._closed:
             raise ApplianceStartupError("hardware application is closed")
         if self.runtime is None:
             raise ApplianceStartupError("hardware application is not initialized")
-        return self.runtime.application
+        return self.runtime
+
+    def _application(self) -> PiScanApplication:
+        return self._current_runtime().application
+
+    def _end_session(self) -> None:
+        """Leave the scan media. The cameras stay set up for the next session."""
+        if self.runtime is not None:
+            self._setup = self.runtime.application.setup
+            self.runtime = None
+
+    def _with_storage(self, operation: str) -> PiScanApplication:
+        """The application, for an operation that uses the scan media of this session.
+
+        The operation does not begin when other scan media are in their place. Those can
+        have pages and settings of their own, which only a new start takes into account.
+        """
+        application = self._application()
+        try:
+            self._current_runtime().mark.require(self.storage)
+        except StorageError as error:
+            application.report_failure(operation, error)
+            if isinstance(error, StorageExchanged):
+                self._end_session()
+                self.event_sink(
+                    ApplicationEvent(EventKind.STORAGE_EXCHANGED, "The storage was exchanged")
+                )
+            raise
+        return application
 
     def _storage_status(self, status: StorageWaitStatus) -> None:
         details: dict[str, JsonValue] = {
@@ -391,8 +500,12 @@ def create_appliance(
     retry_interval: float = 1.0,
     clock: Callable[[], float] = monotonic,
     sleeper: Callable[[float], None] = sleep,
+    earlier: CameraSetup | None = None,
 ) -> ApplianceRuntime:
-    """Mount one removable volume and construct the physical-camera application."""
+    """Mount one removable volume and construct the physical-camera application.
+
+    Settings that the volume does not hold are those of the earlier session, if any.
+    """
     if selected_volume is None:
         volumes = storage.discover()
         if len(volumes) != 1:
@@ -417,6 +530,7 @@ def create_appliance(
         configuration_path = root / "pi-scan.conf"
         diagnostics_path = root / "debug" / "events.jsonl"
         error_log_path = root / "debug" / "error.log"
+        mark = StorageMark(root / "debug" / "session.txt")
         preview_directory = image_directory / ".pi-scan-previews"
         managed_paths = (
             image_directory,
@@ -424,6 +538,7 @@ def create_appliance(
             diagnostics_path.parent,
             diagnostics_path,
             error_log_path,
+            mark.path,
             preview_directory,
         )
         for managed_path in managed_paths:
@@ -442,26 +557,27 @@ def create_appliance(
                 raise StorageError(
                     f"managed removable-media path is not a directory: {managed_directory}"
                 )
-        for managed_file in (configuration_path, diagnostics_path, error_log_path):
+        for managed_file in (configuration_path, diagnostics_path, error_log_path, mark.path):
             if managed_file.exists() and not managed_file.is_file():
                 raise StorageError(
                     f"managed removable-media path is not a regular file: {managed_file}"
                 )
+        settings = ScannerConfiguration({}) if earlier is None else earlier.configuration
         configuration = (
-            load_legacy_configuration(configuration_path)
+            load_legacy_configuration(configuration_path, settings)
             if configuration_path.exists()
-            else ScannerConfiguration({})
+            else settings
         )
+        mark.write()
         chdk = chdk_transport or ChdkPtpTransport()
         events = EventFanout(
             (
                 event_sink,
-                JsonLineEventLog(diagnostics_path),
-                TextEventLog(error_log_path),
+                _while_present(mark, JsonLineEventLog(diagnostics_path)),
+                _while_present(mark, TextEventLog(error_log_path)),
             )
         )
         discovery = PhysicalCameraDiscovery(
-            configuration,
             chdk_transport=chdk,
             gphoto_transport=gphoto_transport,
             event_sink=events,
@@ -480,6 +596,7 @@ def create_appliance(
             before_capture=capacity_guard.check,
             diagnostics_directory=diagnostics_path.parent,
             preview_generator=PreviewGenerator(preview_directory),
+            earlier=earlier,
         )
         update_package = find_update(root, __version__)
         if update_package is not None:
@@ -497,6 +614,7 @@ def create_appliance(
             application,
             storage,
             volume,
+            mark,
             configuration_path,
             diagnostics_path,
             update_package=update_package,

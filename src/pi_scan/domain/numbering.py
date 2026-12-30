@@ -25,6 +25,14 @@ def next_even_page(image_directory: Path) -> int:
     return candidate if candidate % 2 == 0 else candidate + 1
 
 
+def is_taken(image_directory: Path, page_number: int) -> bool:
+    """Whether a capture file already has this page number."""
+    return any(
+        (image_directory / page_filename(page_number, suffix)).is_file()
+        for suffix in CAPTURE_IMAGE_SUFFIXES
+    )
+
+
 def page_filename(page_number: int, suffix: str = ".jpg") -> str:
     """Format a page filename, retaining four-digit legacy padding."""
     if page_number < 0:

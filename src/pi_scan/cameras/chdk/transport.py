@@ -53,7 +53,9 @@ class ChdkPtpTransport:
         arguments = [self.executable, "-r"]
         if connection is not None:
             arguments.append(f"-c{connection.cli_spec()}")
-        arguments.extend(f"-e{command}" for command in commands)
+        # chdkptp drops one "=" behind -e. A Lua command begins with a "=" of its own, which
+        # must be left over.
+        arguments.extend(f"-e={command}" for command in commands)
 
         try:
             completed = subprocess.run(  # noqa: S603 - fixed executable and argument vector

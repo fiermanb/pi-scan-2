@@ -89,3 +89,35 @@ class ChdkDiscoveryTests(TestCase):
                 DEVICE_LIST + "\nan unrelated diagnostic line",
                 warning_sink=lambda warning: None,
             )
+
+    def test_passes_over_the_steps_of_opening_a_camera(self) -> None:
+        """chdkptp r1528 reports a first attempt that failed and then opens the camera."""
+        warnings = []
+        devices = parse_device_list(
+            "open_camera_dev_usb: ptp_opensession failed 0x2019\n"
+            "Device status 0x2019\n"
+            "open_camera_dev_usb: ptp_opensession failed 0x2ff\n"
+            "Device status OK\n"
+            "-1:Canon PowerShot A2500 b=001 d=005 v=0x4a9 p=0x3271 s=11111111\n"
+            "-2:Canon PowerShot A2500 b=001 d=006 v=0x4a9 p=0x3271 s=22222222\n",
+            warning_sink=warnings.append,
+        )
+        self.assertEqual([device.serial_number for device in devices], ["11111111", "22222222"])
+        self.assertEqual(warnings, [])
+
+    def test_reports_a_camera_that_could_not_be_opened(self) -> None:
+        output = (
+            "open_camera_dev_usb: ptp_opensession failed 0x2ff\n"
+            "Device status OK\n"
+            "open_camera_dev_usb: ptp_opensession 2 failed: 0x2ff\n"
+            "open_camera_dev_usb: init_ptp_usb 1 failed\n"
+            "Could not get device info!\n"
+            "-1:Canon PowerShot A2500 b=001 d=005 v=0x4a9 p=0x3271 s=11111111\n"
+            "!2: b=001 d=006 ERROR: connection failed\n"
+        )
+        warnings = []
+        devices = parse_device_list(output, warning_sink=warnings.append)
+        self.assertEqual([device.serial_number for device in devices], ["11111111"])
+        self.assertEqual(warnings, ["001/006: connection failed"])
+        with self.assertRaisesRegex(ChdkDiscoveryParseError, "001/006: connection failed"):
+            parse_device_list(output)

@@ -1,5 +1,64 @@
 # Changelog
 
+## 2.1.0
+
+### Cameras
+
+- Passed Lua commands to `chdkptp` in the form it accepts. 2.0.0 found CHDK cameras but could
+  not prepare them.
+- Added the error text of `chdkptp` and `gphoto2` to the logs and, unless
+  `PI_SCAN_CAMERA_ERRORS=hide` is set, to the screen.
+- Told harmless `chdkptp` messages apart from camera entries, so they no longer end the search
+  for the cameras.
+- Restored the search for a camera that was switched off or disconnected. Before scanning, test
+  shots, Prepare and Turn off cameras find it. During a book Recover finds it, prepares and
+  focuses both cameras, and goes on at the same page. Its ROM log can be saved before that.
+- Added `CAMERAS.md`, the preparation of the cameras before the installation.
+
+### Screens and controls
+
+- Restored large previews on the scanning screen and large test shots on the preparation
+  screen, with the buttons in rows below them. The test shots change sides with their cameras
+  and can be enlarged to their original pixels.
+- Restored a button and a key for each direction of zoom and shutter speed, and the key that
+  takes a test shot with both cameras at once.
+- Restored the return to a first screen after a finished book, which begins the next book,
+  turns off the cameras or closes the program.
+- Restored the setup of the cameras for the next book. Sides, zoom, shutter speed and focus stay
+  as they are until the operator changes them or focuses again, and the settings are saved on
+  the disk of each book.
+- Kept both previews in their places when they are touched, and showed each new test shot,
+  rescan and enlarged window instead of the picture before it.
+- Counted each touch once under a desktop. Accepted the numeric keypad, Enter and Tab as Kivy
+  delivers them on a Raspberry Pi, and made a key that is held down act once.
+- Added the setting `PI_SCAN_PEDAL`; `off` starts without the GPIO21 pedal and its warning.
+
+### Failures and the scan disk
+
+- Completed pages, settings and CHDK logs on the disk under their final names before
+  reporting them. A FAT disk otherwise lists a renamed file as empty until the system writes
+  its directory entry, up to half a minute later.
+- Recognized the scan disk of a session by a file that no other disk has. Nothing is written to
+  another disk, which is used after a new start with its own page numbers and settings. A disk
+  that is put back continues the session.
+- Checked the next two page numbers before every capture, and continued after the last page when
+  one of them is in use.
+- Led every failure of a capture to the recovery controls, including a disk that refuses the
+  files, and named the reason on the screen.
+- Named the reason of a failed ejection on the screen, and showed until the ejection is complete
+  that the disk must not be removed.
+- Made a failed start repeatable from the screen, after the disk or the cameras were corrected,
+  and reported a swap of the cameras that could not be saved.
+
+### Installation
+
+- Started the appliance from the desktop session of the scanner account, at login and from the
+  menu, because UDisks lets only that session eject the scan disk without a password. It runs
+  on the X11 and on the Wayland desktop of Raspberry Pi OS. A repeated installation keeps the
+  settings of the scanner and removes the service of 2.0.0.
+- Closed the program after an installed update; the next start runs the new version.
+- Physical Raspberry Pi and camera qualification is deferred.
+
 ## 2.0.0
 
 ### Verified against Pi Scan 1.5

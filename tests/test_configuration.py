@@ -34,6 +34,32 @@ class LegacyConfigurationTests(TestCase):
             CameraConfiguration(CameraSide.ODD, "5", "1/15"),
         )
 
+    def test_a_setting_that_a_file_does_not_name_stays_as_it_was(self) -> None:
+        earlier = ScannerConfiguration(
+            {
+                "a": CameraConfiguration(CameraSide.EVEN, "3", "1/30"),
+                "b": CameraConfiguration(CameraSide.ODD, "4", "1/60"),
+                "d": CameraConfiguration(None, "6", "1/25"),
+            }
+        )
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "pi-scan.conf"
+            path.write_text(
+                '{"a": {"zoom": "8"}, "c": {"position": "odd", "shutter": "1/8"},'
+                ' "d": {"shutter": "1/4"}}',
+                encoding="utf-8",
+            )
+            configuration = load_legacy_configuration(path, earlier)
+        self.assertEqual(
+            configuration.cameras,
+            {
+                "a": CameraConfiguration(None, "8", "1/30"),
+                "b": CameraConfiguration(None, "4", "1/60"),
+                "c": CameraConfiguration(CameraSide.ODD, "5", "1/8"),
+                "d": CameraConfiguration(None, "6", "1/4"),
+            },
+        )
+
     def test_unknown_camera_gets_legacy_defaults(self) -> None:
         configuration = parse_legacy_configuration("{}")
         self.assertEqual(configuration.camera("new-camera"), CameraConfiguration())
@@ -85,6 +111,47 @@ class LegacyConfigurationTests(TestCase):
             self.assertEqual(load_legacy_configuration(path), configuration)
             self.assertEqual([item.name for item in path.parent.iterdir()], ["pi-scan.conf"])
 
+    def test_flushes_the_configuration_again_under_its_final_name(self) -> None:
+        # On a FAT file system a renamed file is empty until it is flushed under its new name.
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "pi-scan.conf"
+            calls = []
+            with (
+                patch(
+                    "pi_scan.domain.configuration.sync_file",
+                    side_effect=lambda flushed: calls.append(flushed.name),
+                ),
+                patch(
+                    "pi_scan.domain.configuration.sync_directory",
+                    side_effect=lambda flushed: calls.append(flushed == path.parent),
+                ),
+            ):
+                save_legacy_configuration(path, ScannerConfiguration({}))
+            self.assertEqual(calls, ["pi-scan.conf", True])
+
+    def test_a_configuration_that_cannot_be_flushed_brings_the_previous_one_back(self) -> None:
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "pi-scan.conf"
+            original = ScannerConfiguration({"camera": CameraConfiguration(zoom="4")})
+            updated = ScannerConfiguration({"camera": CameraConfiguration(zoom="8")})
+            save_legacy_configuration(path, original)
+            flushed = []
+
+            def sync(name):
+                if name == path:
+                    flushed.append(load_legacy_configuration(path))
+                    if flushed == [updated]:
+                        raise OSError("input/output error")
+
+            with (
+                patch("pi_scan.domain.configuration.sync_file", side_effect=sync),
+                self.assertRaisesRegex(OSError, "input/output error"),
+            ):
+                save_legacy_configuration(path, updated)
+            self.assertEqual(flushed, [updated, original])
+            self.assertEqual(load_legacy_configuration(path), original)
+            self.assertEqual([item.name for item in path.parent.iterdir()], ["pi-scan.conf"])
+
     def test_directory_sync_failure_restores_previous_configuration(self) -> None:
         with TemporaryDirectory() as directory:
             path = Path(directory) / "pi-scan.conf"
@@ -93,7 +160,7 @@ class LegacyConfigurationTests(TestCase):
             save_legacy_configuration(path, original)
             with (
                 patch(
-                    "pi_scan.domain.configuration._sync_directory",
+                    "pi_scan.domain.configuration.sync_directory",
                     side_effect=OSError("media sync failed"),
                 ),
                 self.assertRaisesRegex(OSError, "media sync failed"),
@@ -107,7 +174,7 @@ class LegacyConfigurationTests(TestCase):
             path = Path(directory) / "pi-scan.conf"
             with (
                 patch(
-                    "pi_scan.domain.configuration._sync_directory",
+                    "pi_scan.domain.configuration.sync_directory",
                     side_effect=OSError("media sync failed"),
                 ),
                 self.assertRaisesRegex(OSError, "media sync failed"),
@@ -142,7 +209,7 @@ class LegacyConfigurationTests(TestCase):
             updated = ScannerConfiguration({"camera": CameraConfiguration(zoom="8")})
             save_legacy_configuration(path, original)
             with patch(
-                "pi_scan.domain.configuration._sync_directory",
+                "pi_scan.domain.configuration.sync_directory",
                 side_effect=(None, OSError("backup cleanup sync failed")),
             ):
                 save_legacy_configuration(path, updated)

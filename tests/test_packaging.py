@@ -1,3 +1,4 @@
+import re
 import tomllib
 from pathlib import Path
 
@@ -48,3 +49,14 @@ def test_core_coverage_gate_excludes_only_dynamic_shell_boundaries():
         "*/pi_scan/__main__.py",
         "*/pi_scan/ui/kivy_app.py",
     ]
+
+
+def test_the_documents_name_the_version_of_the_package():
+    version = pi_scan.__version__
+    guide = (ROOT / "INSTALL.md").read_text(encoding="utf-8")
+    named = set(re.findall(r"pi_scan-(\d+\.\d+\.\d+)", guide))
+    assert named == {version}
+    changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+    assert re.findall(r"^## (.+)$", changelog, re.MULTILINE)[0] == version
+    checklist = (ROOT / "RELEASE_CHECKLIST.md").read_text(encoding="utf-8")
+    assert f"Release version selected: `{version}`" in checklist

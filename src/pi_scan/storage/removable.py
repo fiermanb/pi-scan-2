@@ -107,7 +107,13 @@ class LinuxRemovableStorage:
         if volume.mounted:
             self._known_unmounted.discard(self._volume_key(volume))
             return volume
-        self._checked(self._udisks_command("mount", volume))
+        command = self._udisks_command("mount", volume)
+        result = self._runner(command)
+        # The desktop session mounts an inserted stick by itself, possibly between the
+        # discovery and this command. The filesystem is then in the state the caller
+        # asked for.
+        if result.returncode and not _reports_already_mounted(result):
+            raise StorageCommandError(command, result)
         refreshed = self._find(volume)
         if not refreshed.mounted:
             raise StorageError(f"{volume.device_path} was not mounted after udisksctl succeeded")
@@ -304,10 +310,15 @@ def _parse_volume(row: dict[str, object], *, transport: str | None = None) -> St
 
 
 _NOT_MOUNTED = re.compile(r"not\s*mounted", re.IGNORECASE)
+_ALREADY_MOUNTED = re.compile(r"already\s*mounted", re.IGNORECASE)
 
 
 def _reports_not_mounted(result: subprocess.CompletedProcess[str]) -> bool:
     return any(_NOT_MOUNTED.search(stream) for stream in (result.stderr, result.stdout))
+
+
+def _reports_already_mounted(result: subprocess.CompletedProcess[str]) -> bool:
+    return any(_ALREADY_MOUNTED.search(stream) for stream in (result.stderr, result.stdout))
 
 
 def _as_bool(value: object) -> bool:

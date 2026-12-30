@@ -4,25 +4,37 @@ from pi_scan.commands import ApplicationCommand, CommandInProgress
 from pi_scan.viewmodel import ScannerViewModel, ScannerViewState, UiScreen
 
 # Pi Scan 1.5 was driven from a numeric keypad: 1 advanced, 3 and 5 ran the
-# screen's secondary actions, 2 turned the cameras off, and 8/2/4/6 panned the
-# preview wherever the screen did not claim those digits. That map is kept here
-# so a keypad-only console remains fully operable, with the letter and arrow
-# bindings layered on top for keyboards and touchscreens.
+# screen's secondary actions, 2 turned the cameras off, 9 left the program from
+# the first screen, and 8/2/4/6 panned the preview wherever the screen did not
+# claim those digits. That map is kept here so a keypad-only console remains
+# fully operable, with the letter and arrow bindings layered on top for keyboards
+# and touchscreens.
 # A digit may name more than one command. 1.5 used "1" to continue from either
 # error screen, where continuing meant dismissing a failed capture on one and
 # re-preparing the cameras on the other. The first command the current state
 # allows is the one that runs.
 SCREEN_DIGITS: dict[UiScreen, dict[str, tuple[ApplicationCommand, ...]]] = {
     UiScreen.START: {"2": (ApplicationCommand.TURN_OFF_CAMERAS,)},
-    UiScreen.COMPLETE: {"2": (ApplicationCommand.TURN_OFF_CAMERAS,)},
+    UiScreen.COMPLETE: {
+        "1": (ApplicationCommand.INITIALIZE,),
+        "2": (ApplicationCommand.TURN_OFF_CAMERAS,),
+    },
+    UiScreen.STORAGE_EXCHANGED: {"1": (ApplicationCommand.INITIALIZE,)},
+    UiScreen.START_FAILED: {"1": (ApplicationCommand.INITIALIZE,)},
     UiScreen.PREPARATION: {
         "1": (ApplicationCommand.PREPARE,),
         # 1.5 offered the media update as "2" on the screen before the cameras.
         "2": (ApplicationCommand.APPLY_UPDATE,),
+        "3": (ApplicationCommand.TEST_CAMERAS,),
         "5": (ApplicationCommand.SWAP_CAMERAS,),
     },
     UiScreen.FOCUS_CONFIRMATION: {
         "1": (ApplicationCommand.FOCUS,),
+        "3": (ApplicationCommand.FOCUS,),
+        "5": (ApplicationCommand.SWAP_CAMERAS,),
+    },
+    UiScreen.FOCUS_CHOICE: {
+        "1": (ApplicationCommand.KEEP_FOCUS,),
         "3": (ApplicationCommand.FOCUS,),
         "5": (ApplicationCommand.SWAP_CAMERAS,),
     },
@@ -40,7 +52,10 @@ SCREEN_DIGITS: dict[UiScreen, dict[str, tuple[ApplicationCommand, ...]]] = {
 }
 
 _PERMISSIONS: dict[ApplicationCommand, str] = {
+    ApplicationCommand.INITIALIZE: "can_initialize",
+    ApplicationCommand.TEST_CAMERAS: "can_test_cameras",
     ApplicationCommand.PREPARE: "can_prepare",
+    ApplicationCommand.KEEP_FOCUS: "can_keep_focus",
     ApplicationCommand.FOCUS: "can_focus",
     ApplicationCommand.CAPTURE: "can_capture",
     ApplicationCommand.RESCAN: "can_rescan",
@@ -52,6 +67,22 @@ _PERMISSIONS: dict[ApplicationCommand, str] = {
     ApplicationCommand.APPLY_UPDATE: "can_apply_update",
     ApplicationCommand.SAVE_DEBUG_LOGS: "can_save_debug_logs",
 }
+
+# 1.5 set zoom and shutter on a screen each, and U, I, O and P chose the previous and the
+# next value for the even and the odd camera on both. Here one screen has both settings:
+# these keys keep the zoom, and four keys of the row below them set the shutter.
+SETTING_KEYS: dict[str, tuple[str, str, int]] = {
+    "u": ("even", "zoom", -1),
+    "i": ("even", "zoom", 1),
+    "o": ("odd", "zoom", -1),
+    "p": ("odd", "zoom", 1),
+    "h": ("even", "shutter", -1),
+    "j": ("even", "shutter", 1),
+    "k": ("odd", "shutter", -1),
+    "l": ("odd", "shutter", 1),
+}
+
+_ZOOM_KEYS: dict[str, float] = {"+": 1.25, "=": 1.25, "-": 0.8}
 
 _PAN_KEYS: dict[str, tuple[float, float]] = {
     "left": (-0.1, 0.0),
@@ -68,6 +99,26 @@ _PAN_KEYS: dict[str, tuple[float, float]] = {
     "2": (0.0, -0.1),
 }
 
+# The numbers Kivy gives to Tab, Enter, the arrows and the numeric keypad. These keys
+# come with no character, or with one that is not printed on the key.
+_KEY_NAMES: dict[int, str] = {
+    9: "tab",
+    13: "enter",
+    **{256 + digit: str(digit) for digit in range(10)},
+    269: "-",
+    270: "+",
+    271: "numpadenter",
+    273: "up",
+    274: "down",
+    275: "right",
+    276: "left",
+}
+
+
+def key_name(number: int, character: str | None) -> str:
+    """Name a key of the window in the terms of `InputController.handle_key`."""
+    return _KEY_NAMES.get(number) or character or ""
+
 
 def is_allowed(state: ScannerViewState, command: ApplicationCommand) -> bool:
     permission = _PERMISSIONS.get(command)
@@ -79,34 +130,46 @@ class InputController:
 
     def __init__(self) -> None:
         self._last_pedal_level: int | None = None
+        self._held_keys: set[int] = set()
 
-    def handle_key(self, key: str, view_model: ScannerViewModel) -> bool:
+    def press_key(self, number: int, character: str | None, view_model: ScannerViewModel) -> bool:
+        """Handle a key press of the window, which repeats itself while a key is held."""
+        repeated = number in self._held_keys
+        self._held_keys.add(number)
+        return self.handle_key(key_name(number, character), view_model, repeated=repeated)
+
+    def release_key(self, number: int) -> None:
+        self._held_keys.discard(number)
+
+    def handle_key(self, key: str, view_model: ScannerViewModel, *, repeated: bool = False) -> bool:
+        """Run what a key stands for. Only zooming and panning follow a repeated press."""
         normalized = key.lower()
         state = view_model.state
+        if normalized == "9" and state.screen is UiScreen.COMPLETE:
+            view_model.close()
+            return True
 
+        # Only an enlarged picture moves. Every key that pans then does so, also a digit
+        # which the screen uses otherwise.
+        if state.enlarged and normalized in _PAN_KEYS:
+            view_model.pan_preview(*_PAN_KEYS[normalized])
+            return True
         claimed = SCREEN_DIGITS.get(state.screen, {})
         command = _first_allowed(state, claimed.get(normalized))
         if command is None:
-            if normalized in {"+", "="}:
-                view_model.zoom_preview(1.25)
+            if state.has_pictures and normalized in _ZOOM_KEYS:
+                view_model.zoom_preview(_ZOOM_KEYS[normalized])
                 return True
-            if normalized == "-":
-                view_model.zoom_preview(0.8)
-                return True
-            if normalized == "0":
+            if state.has_pictures and normalized == "0":
                 view_model.reset_preview()
                 return True
-            pan = _PAN_KEYS.get(normalized)
-            if pan is not None:
-                view_model.pan_preview(*pan)
-                return True
+            if state.screen is UiScreen.PREPARATION and normalized in SETTING_KEYS:
+                return not repeated and view_model.step_setting(*SETTING_KEYS[normalized])
 
             if normalized in {" ", "spacebar", "space", "b", "c"}:
                 command = ApplicationCommand.CAPTURE
             elif normalized == "r":
                 command = ApplicationCommand.RESCAN
-            elif normalized == "p":
-                command = ApplicationCommand.PREPARE
             elif normalized == "f":
                 command = ApplicationCommand.FOCUS
             elif normalized == "x":
@@ -116,7 +179,7 @@ class InputController:
             elif normalized in {"enter", "numpadenter"}:
                 command = _default_command(state)
 
-        if command is None or state.busy or not is_allowed(state, command):
+        if command is None or repeated or state.busy or not is_allowed(state, command):
             return False
         try:
             view_model.dispatch(command)
@@ -153,8 +216,12 @@ def _first_allowed(
 
 
 def _default_command(state: ScannerViewState) -> ApplicationCommand | None:
+    if state.can_initialize:
+        return ApplicationCommand.INITIALIZE
     if state.can_prepare:
         return ApplicationCommand.PREPARE
+    if state.can_keep_focus:
+        return ApplicationCommand.KEEP_FOCUS
     if state.can_focus:
         return ApplicationCommand.FOCUS
     if state.can_capture:

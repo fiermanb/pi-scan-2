@@ -17,7 +17,7 @@ sh -n deploy/install.sh
 
 The core coverage floor is 90%. The dynamic Kivy shell and the two-line module launcher are
 excluded; their import and CLI boundaries remain covered by tests.
-Git attributes pin Python, CI, shell, systemd, udev, environment, and documentation files to
+Git attributes pin Python, CI, shell, desktop, udev, environment, and documentation files to
 LF line endings so Linux deployment files remain executable after Windows development.
 
 ## Artifact checks
@@ -27,14 +27,14 @@ LF line endings so Linux deployment files remain executable after Windows develo
 - Run `pi-scan-sim --version` and `pi-scan-ui --version` from each installed artifact.
 - Run one JPEG+DNG simulator capture from each installed artifact.
 - Confirm pages `0000` and `0001` each have a non-empty JPEG and DNG in both outputs.
-- Confirm the source archive contains `deploy/install.sh`, `deploy/pi-scan.service`,
+- Confirm the source archive contains `deploy/install.sh`, `deploy/pi-scan.desktop`,
   `MIGRATION.md`, and `CHANGELOG.md`.
 - Confirm legacy top-level Python 2 modules are absent from the wheel.
 - Confirm the installer checks for Python 3.13, mandatory `chdkptp`, `lsblk`, and `udisksctl`.
 
 ## Release decisions
 
-- Release version selected: `2.0.0`.
+- Release version selected: `2.1.0`.
 - Keep CHDK support mandatory in hardware mode.
 - Review `MIGRATION.md`, `CHANGELOG.md`, and the physical-hardware limitation text.
 - Review the complete Git diff before staging.
@@ -42,11 +42,32 @@ LF line endings so Linux deployment files remain executable after Windows develo
 
 ## Deferred hardware qualification
 
-Raspberry Pi, GPIO, UDisks authorization, Kivy display-manager startup, and physical CHDK or
-gPhoto2 camera qualification are intentionally deferred. This is a documented release
-limitation, not a passed gate. Keep the legacy appliance available for production scanners
-until qualification is performed on the intended hardware.
+Raspberry Pi, GPIO, touchscreen, and physical CHDK or gPhoto2 camera qualification are
+intentionally deferred. This is a documented release limitation, not a passed gate. Keep the
+legacy appliance available for production scanners until qualification is performed on the
+intended hardware.
 
-The deployment templates assume an X11 session. Wayland and `labwc` startup, and therefore
-the Raspberry Pi 5 and current Raspberry Pi OS releases, are part of the same deferred
-qualification and must not be described as supported until they have been run on hardware.
+The steps of `INSTALL.md`, the start from the desktop, UDisks authorization, scanning,
+ejection, and an update from the scan disk were run on Raspberry Pi OS in an emulated
+Raspberry Pi with simulated cameras, under Wayland (`labwc`) and under X11. That does not
+qualify a physical board. Raspberry Pi models, the Raspberry Pi 5 included, must not be
+described as supported until they have been run on hardware.
+
+Also run there were a scan disk that is pulled out, one that is exchanged for a copy, and a
+power failure directly after a reported page pair. The order of the writes was checked with a
+copy of the disk after every write step, on FAT, exFAT and ext4. An emulated disk has no
+internal cache, so repeat on the hardware:
+
+- Pull the scan disk out directly after `Page pair captured`, and after `Page pair rescanned`.
+  The reported pages must open on a computer.
+- Exchange the scan disk for a copy during a book. The copy must stay unchanged.
+- Leave the cameras idle for a quarter of an hour after a book, then scan the next one with Keep
+  focus. Its pages must be as sharp as those of the first book.
+- Change the zoom of one camera for a next book. Its test photograph must be sharp, and Keep
+  focus must not be offered.
+- Switch one camera off before Prepare. A test photograph and Prepare must then show
+  `camera not found` without leaving the screen. Switch it on again: both must work, with the
+  chosen zoom.
+- Switch one camera off during a book and capture. Switch it on again, save the CHDK debug logs
+  and select Recover. The next pages must follow the last ones, with the same sides, zoom and
+  sharpness.

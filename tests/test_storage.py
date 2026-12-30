@@ -239,6 +239,40 @@ def test_mount_uses_udisksctl_then_rediscovers_by_uuid():
     )
 
 
+def test_mounting_a_filesystem_the_desktop_mounted_first_reports_success():
+    volume = StorageVolume(Path("/dev/sda1"), "vfat", uuid="abc")
+    responses = [
+        result(
+            stderr=(
+                "Error mounting /dev/sda1: GDBus.Error:org.freedesktop.UDisks2.Error."
+                "AlreadyMounted: Device /dev/sda1 is already mounted at `/media/pi/SCANS'."
+            ),
+            returncode=1,
+        ),
+        lsblk(
+            {
+                "path": "/dev/sda1",
+                "type": "part",
+                "tran": "usb",
+                "rm": True,
+                "fstype": "vfat",
+                "uuid": "abc",
+                "mountpoints": ["/media/pi/SCANS"],
+            }
+        ),
+    ]
+    mounted = LinuxRemovableStorage(runner=lambda command: responses.pop(0)).mount(volume)
+    assert mounted.mount_points == (Path("/media/pi/SCANS"),)
+
+
+def test_a_genuine_mount_failure_is_still_raised():
+    service = LinuxRemovableStorage(
+        runner=lambda command: result(stderr="bad superblock on /dev/sda1", returncode=1)
+    )
+    with pytest.raises(StorageCommandError, match="bad superblock"):
+        service.mount(StorageVolume(Path("/dev/sda1"), "vfat"))
+
+
 def test_unmount_force_and_eject_are_supervised_commands():
     volume = StorageVolume(Path("/dev/sdb1"), "exfat", mount_points=(Path("/mnt/x"),))
     commands = []

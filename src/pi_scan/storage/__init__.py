@@ -1,6 +1,7 @@
 """Removable-storage services."""
 
 from pi_scan.storage.capacity import DiskUsage, InsufficientStorage, StorageCapacityGuard
+from pi_scan.storage.mark import StorageExchanged, StorageMark
 from pi_scan.storage.removable import (
     FakeRemovableStorage,
     LinuxRemovableStorage,
@@ -24,6 +25,8 @@ __all__ = [
     "RemovableStorage",
     "StorageCommandError",
     "StorageError",
+    "StorageExchanged",
+    "StorageMark",
     "StorageParseError",
     "StorageVolume",
     "DiskUsage",

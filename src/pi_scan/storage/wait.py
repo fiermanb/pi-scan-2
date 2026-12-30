@@ -107,6 +107,8 @@ class StorageWaiter:
         if timeout is not None and (not isfinite(timeout) or timeout < 0):
             raise ValueError("timeout must be finite and non-negative")
         started = self._clock()
+        # Each wait announces its first status, whatever an earlier wait ended with.
+        self._last_status = None
         while True:
             if self._cancelled.is_set():
                 raise StorageWaitCancelled("storage wait was cancelled")
