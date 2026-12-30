@@ -699,6 +699,40 @@ class ScannerViewModelTests(TestCase):
         self.assertFalse(usual.can_keep_focus)
         self.assertTrue(usual.can_focus)
 
+    def test_a_camera_that_could_not_focus_is_a_warning_until_that_is_settled(self) -> None:
+        def changed(state, *unfocused):
+            details = {"state": state, "can_keep_focus": True, "unfocused": list(unfocused)}
+            return ApplicationEvent(EventKind.STATE_CHANGED, state, details)
+
+        advice = " Place text pages against the platen and focus again."
+        pedal = ApplicationEvent(
+            EventKind.HARDWARE_WARNING, "no pedal", {"component": "gpio_pedal"}
+        )
+        search = ApplicationEvent(EventKind.DISCOVERY_STARTED, "Searching for cameras")
+        states = self.states_after(
+            pedal,
+            changed("ready_to_focus", "even"),
+            changed("ready_to_focus", "odd"),
+            changed("ready_to_focus", "even", "odd"),
+            changed("ready"),
+            changed("ready_to_focus", "even"),
+            search,
+        )
+        self.assertEqual(
+            [state.warning for state in states],
+            [
+                "no pedal",
+                "The even camera could not focus." + advice,
+                "The odd camera could not focus." + advice,
+                "No camera could focus." + advice,
+                "no pedal",
+                "The even camera could not focus." + advice,
+                "no pedal",
+            ],
+        )
+        self.assertEqual(states[1].screen, UiScreen.FOCUS_CHOICE)
+        self.assertTrue(states[1].can_keep_focus and states[1].can_focus)
+
     def test_a_finished_book_leaves_only_its_cameras_behind(self) -> None:
         *_, finished = self.states_after(
             *self.a_book(),

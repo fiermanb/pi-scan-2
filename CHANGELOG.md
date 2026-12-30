@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.2.0
+
+- Changed the white balance of CHDK cameras from tungsten to automatic, so that white paper is
+  not blue under a lamp of another colour. The setting `PI_SCAN_WHITE_BALANCE` chooses `auto`,
+  `daylight`, `tungsten` or `fluorescent`.
+- Added a warning that names the camera when it found nothing to focus on, also after Recover.
+  The operator can focus again or go on with the lens as it stands.
+
 ## 2.1.1
 
 - Locked the focus of a CHDK camera only after the camera has finished focusing. A lock after

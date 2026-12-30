@@ -91,10 +91,12 @@ class PhysicalCameraDiscovery:
         chdk_transport: ChdkPtpTransport,
         gphoto_transport: GphotoTransport | None = None,
         event_sink: EventSink = _ignore_event,
+        white_balance: str = "auto",
     ) -> None:
         self.chdk_transport = chdk_transport
         self.gphoto_transport = gphoto_transport
         self.event_sink = event_sink
+        self.white_balance = white_balance
 
     def discover(self, configuration: ScannerConfiguration) -> tuple[SessionCamera, ...]:
         cameras: list[SessionCamera] = []
@@ -105,7 +107,14 @@ class PhysicalCameraDiscovery:
             settings = capture_settings_from_legacy(
                 configuration.camera(device.identity.identifier)
             )
-            cameras.append(ChdkCamera(device, self.chdk_transport, settings=settings))
+            cameras.append(
+                ChdkCamera(
+                    device,
+                    self.chdk_transport,
+                    settings=settings,
+                    white_balance=self.white_balance,
+                )
+            )
         # Pi Scan 1.5 fell back to gPhoto2 only when no CHDK camera answered, so a
         # session is wholly CHDK or wholly gPhoto2 and never a mixture of the two.
         if not cameras and self.gphoto_transport is not None:
@@ -256,6 +265,7 @@ class HardwareApplication:
         event_sink: EventSink = _ignore_event,
         storage_timeout: float | None = None,
         minimum_free_bytes: int = 256 * 1024 * 1024,
+        white_balance: str = "auto",
         waiter: StorageWaiter | None = None,
         force_eject_after: float = 60.0,
         retry_interval: float = 1.0,
@@ -268,6 +278,7 @@ class HardwareApplication:
         self.event_sink = event_sink
         self.storage_timeout = storage_timeout
         self.minimum_free_bytes = minimum_free_bytes
+        self.white_balance = white_balance
         self.force_eject_after = force_eject_after
         self.retry_interval = retry_interval
         self.clock = clock
@@ -301,6 +312,7 @@ class HardwareApplication:
                 gphoto_transport=self.gphoto_transport,
                 event_sink=self.event_sink,
                 minimum_free_bytes=self.minimum_free_bytes,
+                white_balance=self.white_balance,
                 force_eject_after=self.force_eject_after,
                 retry_interval=self.retry_interval,
                 clock=self.clock,
@@ -495,6 +507,7 @@ def create_appliance(
     gphoto_transport: GphotoTransport | None = None,
     event_sink: EventSink = _ignore_event,
     minimum_free_bytes: int = 256 * 1024 * 1024,
+    white_balance: str = "auto",
     write_probe: Callable[[Path], None] = _verify_writable_storage,
     force_eject_after: float = 60.0,
     retry_interval: float = 1.0,
@@ -581,6 +594,7 @@ def create_appliance(
             chdk_transport=chdk,
             gphoto_transport=gphoto_transport,
             event_sink=events,
+            white_balance=white_balance,
         )
         capacity_guard = StorageCapacityGuard(
             root,

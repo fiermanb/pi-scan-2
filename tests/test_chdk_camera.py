@@ -148,23 +148,51 @@ class ChdkCameraTests(TestCase):
         self.assertIn("set_capture_mode(2)", preparation_script)
         self.assertIn("set_zoom(4)", preparation_script)
         self.assertIn("set_nd_filter(2)", preparation_script)
-        self.assertIn("set_prop(props.WB_MODE,3)", preparation_script)
+        self.assertIn("set_prop(props.WB_MODE,0)", preparation_script)
         self.assertIn("set_prop(props.FLASH_MODE,2)", preparation_script)
         # The lens follows a new zoom only while its focus is not locked.
         released = preparation_script.index("set_aflock(0)")
         self.assertLess(released, preparation_script.index("set_zoom(4)"))
 
+    def test_each_white_balance_has_the_value_of_the_model(self) -> None:
+        # The IXUS 160 counts one further than the other models from tungsten on.
+        others, ixus_160 = "0x3259", "0x32aa"
+        for name, expected in (
+            ("auto", (0, 0)),
+            ("daylight", (1, 1)),
+            ("tungsten", (3, 4)),
+            ("fluorescent", (4, 5)),
+        ):
+            for product_id, value in zip((others, ixus_160), expected, strict=True):
+                with self.subTest(name=name, product_id=product_id):
+                    transport = RecordingTransport(stdout="1:return:10\n")
+                    device = replace(make_device(), product_id=product_id)
+                    ChdkCamera(device, transport, white_balance=name).prepare()
+                    self.assertIn(f"set_prop(props.WB_MODE,{value});", transport.calls[1][0][0])
+        with self.assertRaisesRegex(ValueError, "unknown white balance: 'warm'"):
+            ChdkCamera(make_device(), RecordingTransport(), white_balance="warm")
+
+    def test_the_camera_tells_whether_it_could_focus_and_is_locked_anyway(self) -> None:
+        for answer, found in (("1:return:1", True), ("1:return:0", False)):
+            with self.subTest(answer=answer):
+                camera = ChdkCamera(make_device(), RecordingTransport(stdout=answer))
+                self.assertIs(camera.autofocus_and_lock(), found)
+                self.assertTrue(camera.holds_focus)
+
     def test_autofocus_locks_after_half_press(self) -> None:
-        transport = RecordingTransport()
+        transport = RecordingTransport(stdout="1:return:1")
         ChdkCamera(make_device(), transport).autofocus_and_lock()
         command = transport.calls[0][0][0]
         self.assertIn("set_aflock(0)", command)
         steps = [
             "press('shoot_half')",
             "until get_shooting() or waited>=5000",
+            # The camera answers this only while the button is half pressed.
+            "get_focus_ok()",
             "if ready then set_aflock(1)",
             "release('shoot_half')",
             "if not ready then error(",
+            "return found and 1 or 0",
         ]
         places = [command.index(step) for step in steps]
         self.assertEqual(places, sorted(places))
@@ -190,6 +218,9 @@ class ChdkCameraTests(TestCase):
     def test_what_moves_or_releases_the_lens_ends_the_focus(self) -> None:
         class LostTransport(RecordingTransport):
             lost = False
+
+            def __init__(self):
+                super().__init__(stdout="1:return:1")
 
             def run(self, commands, *, connection=None):
                 if self.lost:

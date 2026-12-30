@@ -366,7 +366,7 @@ class ApplicationTests(TestCase):
 
         class TestShotTransport:
             def run(self, commands, *, connection=None):
-                if commands[-1] == "=return get_zoom_steps()":
+                if "get_zoom_steps" in commands[-1] or "get_focus_ok" in commands[-1]:
                     return type("Result", (), {"stdout": "1:return:10\n", "stderr": ""})()
                 if commands[-1].startswith("rs "):
                     if connection.device in failing:
@@ -749,6 +749,25 @@ class ApplicationTests(TestCase):
             offered = ("ready_to_focus", True)
             self.assertEqual(told(), [("new", False), offered, offered, ("ready", False)])
             self.assertEqual(application.capture().even_page, 0)
+
+    def test_a_camera_that_could_not_focus_is_named(self) -> None:
+        with TemporaryDirectory() as directory:
+            application, events, made = self.make_application(directory)
+            application.initialize()
+            application.prepare()
+            odd = made["odd-serial"][0]
+            odd.finds_focus = False
+            application.focus()
+            self.assertEqual(
+                events[-1].message, "Scanner state changed to ready_to_focus; could not focus: odd"
+            )
+            self.assertEqual(events[-1].details["unfocused"], ["odd"])
+            application.swap_cameras()
+            self.assertEqual(events[-1].details["unfocused"], ["even"])
+            odd.finds_focus = True
+            application.focus()
+            self.assertEqual(events[-1].details["state"], "ready")
+            self.assertEqual(events[-1].details["unfocused"], [])
 
     def test_the_setup_is_that_of_the_book_before_until_the_cameras_are_found(self) -> None:
         with TemporaryDirectory() as directory:

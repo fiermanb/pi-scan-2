@@ -30,6 +30,7 @@ class SessionFakeCamera(FakeCamera):
         self.focus_count = 0
         self.prepare_failure = None
         self.holds_focus = False
+        self.finds_focus = True
 
     def continue_from(self, earlier) -> None:
         self.holds_focus = earlier.holds_focus
@@ -43,9 +44,10 @@ class SessionFakeCamera(FakeCamera):
         if self.prepare_failure is not None:
             raise self.prepare_failure
 
-    def autofocus_and_lock(self) -> None:
+    def autofocus_and_lock(self) -> bool:
         self.focus_count += 1
         self.holds_focus = True
+        return self.finds_focus
 
 
 class CameraAssignmentTests(TestCase):
@@ -226,6 +228,43 @@ class ScannerSessionTests(TestCase):
             self.assertEqual(session.state, SessionState.READY)
             self.assertFalse(session.can_keep_focus)
             self.assertEqual((even.focus_count, odd.focus_count), (0, 0))
+            self.assertEqual(session.capture().even_page, 0)
+
+    def test_a_camera_that_could_not_focus_leaves_the_choice_to_the_operator(self) -> None:
+        with TemporaryDirectory() as directory:
+            session, even, _ = self.make_session(directory)
+            even.finds_focus = False
+            session.prepare()
+            self.assertEqual(session.unfocused, ())
+            session.focus()
+            self.assertEqual(session.state, SessionState.READY_TO_FOCUS)
+            self.assertEqual(session.unfocused, (CameraSide.EVEN,))
+            session.swap_cameras()
+            self.assertEqual(session.unfocused, (CameraSide.ODD,))
+            session.swap_cameras()
+            even.finds_focus = True
+            session.focus()
+            self.assertEqual((session.state, session.unfocused), (SessionState.READY, ()))
+
+    def test_a_book_can_go_on_with_a_camera_that_could_not_focus(self) -> None:
+        with TemporaryDirectory() as directory:
+            session, even, odd = self.make_session(directory)
+            even.finds_focus = odd.finds_focus = False
+            session.prepare()
+            for _ in range(2):
+                session.focus()
+                self.assertEqual(set(session.unfocused), set(CameraSide))
+                self.assertTrue(session.can_keep_focus)
+                session.keep_focus()
+                self.assertEqual((session.state, session.unfocused), (SessionState.READY, ()))
+                even.failure = RuntimeError("camera stopped")
+                with self.assertRaises(CapturePairError):
+                    session.capture()
+                even.failure = None
+                # The recovery focuses as well.
+                session.recover(session.cameras)
+                self.assertEqual(set(session.unfocused), set(CameraSide))
+            session.keep_focus()
             self.assertEqual(session.capture().even_page, 0)
 
     def test_cameras_that_hold_their_focus_can_be_focused_again(self) -> None:

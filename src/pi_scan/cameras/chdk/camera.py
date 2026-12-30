@@ -22,6 +22,14 @@ _REMOTE_INTEGER = re.compile(r"^[0-9]+:return:(?:number:)?(?P<value>-?[0-9]+)\s*
 
 _FOCUS_DEADLINE_MS = 5000
 
+# The values of the property WB_MODE. The cameras of the second table count one further
+# from tungsten on.
+_WHITE_BALANCE = {"auto": 0, "daylight": 1, "tungsten": 3, "fluorescent": 4}
+_WHITE_BALANCE_BY_PRODUCT = {
+    12970: {"auto": 0, "daylight": 1, "tungsten": 4, "fluorescent": 5},
+}
+WHITE_BALANCE_CHOICES = tuple(_WHITE_BALANCE)
+
 
 def quote_cli_argument(value: str) -> str:
     """Quote one chdkptp CLI argument without invoking an operating-system shell."""
@@ -100,10 +108,14 @@ class ChdkCamera:
         transport: ChdkPtpTransport,
         *,
         settings: ChdkCaptureSettings | None = None,
+        white_balance: str = "auto",
     ) -> None:
+        if white_balance not in WHITE_BALANCE_CHOICES:
+            raise ValueError(f"unknown white balance: {white_balance!r}")
         self.device = device
         self.transport = transport
         self.settings = settings or ChdkCaptureSettings()
+        self.white_balance = white_balance
         self._focused_zoom: str | None = None
 
     @property
@@ -147,7 +159,9 @@ class ChdkCamera:
             connection=self.device.connection,
         )
         step = calculate_zoom_step(parse_remote_integer(query.stdout), self.settings.zoom)
-        white_balance = 4 if _numeric_product_id(self.device.product_id) == 12970 else 3
+        white_balance = _WHITE_BALANCE_BY_PRODUCT.get(
+            _numeric_product_id(self.device.product_id), _WHITE_BALANCE
+        )[self.white_balance]
         script = (
             "=enter_alt(); sleep(50); set_capture_mode(2); sleep(50); "
             "set_aflock(0); sleep(50); "
@@ -167,25 +181,32 @@ class ChdkCamera:
             connection=self.device.connection,
         )
 
-    def autofocus_and_lock(self) -> None:
+    def autofocus_and_lock(self) -> bool:
         """Run autofocus against the platen and retain that focus for scanning.
+
+        Returns whether the camera found something to focus on. The lens is locked where it
+        stands in either case.
 
         The camera reports with get_shooting that it has finished focusing. A lock before
         that moment does not hold the distance, so the button stays half pressed until then.
         """
         self._focused_zoom = None
-        self.transport.run(
+        result = self.transport.run(
             [
                 "=set_aflock(0); sleep(50); press('shoot_half'); local waited=0; "
                 "repeat sleep(10); waited=waited+10 "
                 f"until get_shooting() or waited>={_FOCUS_DEADLINE_MS}; "
-                "local ready=get_shooting(); if ready then set_aflock(1); sleep(50) end; "
+                "local ready=get_shooting(); local found=ready and get_focus_ok(); "
+                "if ready then set_aflock(1); sleep(50) end; "
                 "release('shoot_half'); sleep(50); "
-                "if not ready then error('the camera did not finish focusing') end; return true"
+                "if not ready then error('the camera did not finish focusing') end; "
+                "return found and 1 or 0"
             ],
             connection=self.device.connection,
         )
+        found = parse_remote_integer(result.stdout) != 0
         self._focused_zoom = self.settings.zoom
+        return found
 
     def set_zoom(self, step: int) -> None:
         if step < 0:

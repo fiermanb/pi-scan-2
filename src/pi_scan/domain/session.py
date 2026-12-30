@@ -30,7 +30,9 @@ class SessionCamera(Camera, Protocol):
 
     def prepare(self) -> object: ...
 
-    def autofocus_and_lock(self) -> None: ...
+    def autofocus_and_lock(self) -> bool:
+        """Focus once and hold that focus. Returns whether the camera could focus."""
+        ...
 
 
 class SessionState(StrEnum):
@@ -197,6 +199,7 @@ class ScannerSession:
         self.last_capture: CapturePairResult | None = None
         self.last_error: Exception | None = None
         self._coordinator = CaptureCoordinator(cameras.even, cameras.odd)
+        self._unfocused: list[SessionCamera] = []
 
     def replace_cameras(self, cameras: CameraPair) -> None:
         """Go on with the cameras as a new search found them.
@@ -217,6 +220,7 @@ class ScannerSession:
                 camera.prepare()
 
         self._require_state(SessionState.NEW, SessionState.FAILED)
+        self._unfocused = []
         self.state = SessionState.PREPARING
         try:
             self._run_both("prepare", prepare_camera)
@@ -229,9 +233,20 @@ class ScannerSession:
 
     @property
     def can_keep_focus(self) -> bool:
-        """Whether both cameras still hold the focus of the book before."""
+        """Whether both cameras hold a focus that the book can be scanned with."""
         return self.state is SessionState.READY_TO_FOCUS and all(
             camera.holds_focus for camera in (self.cameras.even, self.cameras.odd)
+        )
+
+    @property
+    def unfocused(self) -> tuple[CameraSide, ...]:
+        """The sides that could not focus, until they focus again or their focus is kept."""
+        if self.state is not SessionState.READY_TO_FOCUS:
+            return ()
+        return tuple(
+            side
+            for side, camera in self.cameras.by_side(CameraSide).items()
+            if camera in self._unfocused
         )
 
     def keep_focus(self) -> None:
@@ -242,16 +257,26 @@ class ScannerSession:
         self.state = SessionState.READY
 
     def focus(self) -> None:
+        """Focus both cameras.
+
+        When one could not focus, the choice remains to focus again or to keep the focus.
+        """
+
+        def focus_camera(camera: SessionCamera) -> None:
+            if not camera.autofocus_and_lock():
+                self._unfocused.append(camera)
+
         self._require_state(SessionState.READY_TO_FOCUS)
+        self._unfocused = []
         self.state = SessionState.FOCUSING
         try:
-            self._run_both("focus", lambda camera: camera.autofocus_and_lock())
+            self._run_both("focus", focus_camera)
         except SessionOperationError as error:
             self.last_error = error
             self.state = SessionState.FAILED
             raise
         self.last_error = None
-        self.state = SessionState.READY
+        self.state = SessionState.READY_TO_FOCUS if self._unfocused else SessionState.READY
 
     def capture(self) -> CapturePairResult:
         self._require_state(SessionState.READY, SessionState.CAPTURE_FAILED)

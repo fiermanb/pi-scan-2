@@ -9,6 +9,7 @@ from pathlib import Path
 
 from pi_scan import __version__
 from pi_scan.appliance import HardwareApplication
+from pi_scan.cameras.chdk.camera import WHITE_BALANCE_CHOICES
 from pi_scan.cameras.gphoto import GphotoTransport
 from pi_scan.commands import (
     ApplicationCommand,
@@ -62,12 +63,17 @@ def select_camera_errors(name: str | None) -> bool:
     return _choice("camera errors", CAMERA_ERRORS, name or "show")
 
 
+def select_white_balance(name: str | None) -> str:
+    """The white balance of the CHDK cameras."""
+    return _choice("white balance", {name: name for name in WHITE_BALANCE_CHOICES}, name or "auto")
+
+
 def select_pedal(name: str | None) -> bool:
     """Whether a pedal on GPIO21 is used."""
     return _choice("pedal", PEDAL, name or "on")
 
 
-def _choice(setting: str, values: dict[str, bool], name: str) -> bool:
+def _choice[T](setting: str, values: dict[str, T], name: str) -> T:
     try:
         return values[name]
     except KeyError:
@@ -94,6 +100,7 @@ def create_app(
     input_profile: str | None = None,
     display_profile: str | None = None,
     show_program_output: bool = True,
+    white_balance: str = "auto",
 ):
     """Create, but do not run, a simulator or physical Kivy application."""
     profile = select_profile(input_profile)
@@ -133,6 +140,7 @@ def create_app(
             gphoto_transport=GphotoTransport() if include_gphoto else None,
             event_sink=bridge,
             storage_timeout=storage_timeout,
+            white_balance=white_balance,
             minimum_free_bytes=minimum_free_bytes,
         )
         application = hardware_application
@@ -202,8 +210,8 @@ def create_app(
             self.manager.add_widget(
                 self._make_screen(
                     UiScreen.FOCUS_CHOICE,
-                    "The cameras are still focused from the last book. Keep that focus,\n"
-                    "or place text pages against the platen and focus again.",
+                    "The focus of both cameras is locked. Keep that focus, or place text pages\n"
+                    "against the platen and focus again.",
                     (
                         ("Keep focus", ApplicationCommand.KEEP_FOCUS),
                         ("Focus and lock", ApplicationCommand.FOCUS),
@@ -579,6 +587,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             input_profile=selected_input,
             display_profile=selected_display,
             show_program_output=select_camera_errors(selected_errors),
+            white_balance=select_white_balance(os.environ.get("PI_SCAN_WHITE_BALANCE")),
         )
     except (KivyUnavailableError, DisplayUnavailable, ValueError, RuntimeError) as error:
         print(error)

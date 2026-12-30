@@ -182,7 +182,8 @@ class ScannerViewState:
         return PageView(self.even_detail, self.odd_detail, unscaled=True)
 
 
-_CAMERA_COMPONENTS = frozenset({"chdk", "gphoto2"})
+_FOCUS = "focus"
+_CAMERA_COMPONENTS = frozenset({"chdk", "gphoto2", _FOCUS})
 
 
 class ScannerViewModel:
@@ -288,9 +289,7 @@ class ScannerViewModel:
         state = self.state
         if event.kind is EventKind.HARDWARE_WARNING:
             component = _optional_string(event.details.get("component"))
-            self._warnings.pop(component, None)
-            self._warnings[component] = event.message
-            state = replace(state, warning=event.message)
+            state = replace(state, warning=self._warning_with(component, event.message))
         elif event.kind is EventKind.STORAGE_STATUS:
             # A start may meet other media and other cameras than the one before it.
             state = ScannerViewState(
@@ -384,6 +383,7 @@ class ScannerViewModel:
                 status=event.message,
                 scanner_state=scanner_state,
                 can_keep_focus=event.details.get("can_keep_focus") is True,
+                warning=self._warning_with(_FOCUS, _focus_warning(event.details.get("unfocused"))),
             )
             state = _with_controls(state)
             if shown is UiScreen.PREPARATION and state.screen is not shown:
@@ -428,6 +428,13 @@ class ScannerViewModel:
                 state = replace(state, screen=UiScreen.START_FAILED, can_initialize=True)
         self.state = state
 
+    def _warning_with(self, component: str | None, message: str | None) -> str | None:
+        """The warning to show when this one takes the place of the last of its component."""
+        self._warnings.pop(component, None)
+        if message is not None:
+            self._warnings[component] = message
+        return next(reversed(self._warnings.values()), None)
+
     def _picture(self, value: JsonValue) -> Picture | None:
         path = _optional_string(value)
         if path is None:
@@ -445,6 +452,16 @@ def _without_the_book(state: ScannerViewState) -> ScannerViewState:
         odd_backend=state.odd_backend,
         warning=state.warning,
     )
+
+
+def _focus_warning(sides: JsonValue) -> str | None:
+    """What to do when cameras could not focus. The sides are those of the event."""
+    if not isinstance(sides, list) or not sides:
+        return None
+    cameras = (
+        f"The {sides[0]} camera could not focus." if len(sides) == 1 else "No camera could focus."
+    )
+    return f"{cameras} Place text pages against the platen and focus again."
 
 
 def _with_controls(state: ScannerViewState) -> ScannerViewState:

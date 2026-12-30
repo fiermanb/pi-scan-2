@@ -661,13 +661,18 @@ class PiScanApplication:
 
     def _emit_state(self) -> None:
         session = self._require_session()
+        unfocused = [side.value for side in session.unfocused]
+        message = f"Scanner state changed to {session.state.value}"
+        if unfocused:
+            message += f"; could not focus: {', '.join(unfocused)}"
         self._emit(
             EventKind.STATE_CHANGED,
-            f"Scanner state changed to {session.state.value}",
+            message,
             {
                 "state": session.state.value,
                 "next_even_page": session.next_even_page,
                 "can_keep_focus": session.can_keep_focus,
+                "unfocused": list(unfocused),
             },
         )
 

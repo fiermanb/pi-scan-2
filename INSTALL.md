@@ -22,17 +22,17 @@ that boundary.
 - Two cameras, prepared as described in `CAMERAS.md`, with their USB cables.
 - One USB stick or card reader for the scans. Pi Scan requires exactly one
   removable USB volume and will not touch a volume that carries the system.
-- The source distribution of this release, `pi_scan-2.1.1.tar.gz`.
+- The source distribution of this release, `pi_scan-2.2.0.tar.gz`.
 
 On a development machine you need only Python 3.13; the simulator runs without
 any camera, GPIO, or removable media.
 
 ## Which artifact to use
 
-- **Source distribution** (`pi_scan-2.1.1.tar.gz`) for the scanner. It carries
+- **Source distribution** (`pi_scan-2.2.0.tar.gz`) for the scanner. It carries
   `deploy/` and `pyproject.toml`, which the installer needs in order to pull the
   `ui` and `hardware` extras.
-- **Wheel** (`pi_scan-2.1.1-py3-none-any.whl`) for a machine that only needs the
+- **Wheel** (`pi_scan-2.2.0-py3-none-any.whl`) for a machine that only needs the
   simulator, or for the in-field update path described below.
 - **Git checkout** for development.
 
@@ -62,7 +62,7 @@ first start takes a few minutes and ends with the desktop.
 
 On the computer that holds the archive, in the folder of the archive:
 
-    scp pi_scan-2.1.1.tar.gz pi@piscan.local:
+    scp pi_scan-2.2.0.tar.gz pi@piscan.local:
     ssh pi@piscan.local
 
 If the name `piscan.local` is not found, use the network address of the
@@ -82,8 +82,8 @@ the account, and each command runs only when the one before it has succeeded:
     sudo unzip -q -o chdkptp.zip -d /opt &&
     sudo ln -sfn /opt/chdkptp-r1528/chdkptp.sh /usr/local/bin/chdkptp &&
     sudo cp /opt/chdkptp-r1528/udev/99-ptp-canon-disable-gphoto.rules /etc/udev/rules.d/ &&
-    tar -xzf pi_scan-2.1.1.tar.gz &&
-    cd pi_scan-2.1.1 &&
+    tar -xzf pi_scan-2.2.0.tar.gz &&
+    cd pi_scan-2.2.0 &&
     sudo sh deploy/install.sh
 
 It updates the system, switches off the blanking of the screen, installs
@@ -118,6 +118,7 @@ start, and a new installation keeps them.
 | --- | --- |
 | `PI_SCAN_INPUT` | `mouse` for a mouse or trackball on any HDMI screen, `touch` for a touchscreen |
 | `PI_SCAN_DISPLAY` | `x11` works on the X11 and on the Wayland desktop of Raspberry Pi OS; `deploy/README.md` describes `wayland` and `auto` |
+| `PI_SCAN_WHITE_BALANCE` | White balance of the CHDK cameras: `auto`, also without this line, gives natural colours under most lamps but can differ a little between pages; `daylight`, `tungsten` and `fluorescent` are fixed. Pi Scan 1.5 always used tungsten, which turns white paper blue under most LED lamps |
 | `PI_SCAN_CAMERA_ERRORS` | `show` puts the error text of `chdkptp` or `gphoto2` on the screen when a camera fails, `hide` leaves it out; the log on the scan disk always has it. Without this line Pi Scan shows it |
 | `PI_SCAN_PEDAL` | `off` if no pedal or switch is connected to GPIO21; `on` uses it, also without this line |
 
@@ -159,8 +160,8 @@ Raspberry Pi OS only. It expects:
 
 Then, as the account that uses the desktop:
 
-    tar -xzf pi_scan-2.1.1.tar.gz
-    cd pi_scan-2.1.1
+    tar -xzf pi_scan-2.2.0.tar.gz
+    cd pi_scan-2.2.0
     sudo sh deploy/install.sh
 
 ## What the installer does

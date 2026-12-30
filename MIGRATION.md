@@ -37,6 +37,10 @@ appliance checkout.
   and the `pi-scan.conf` of its disk goes before them. The button Keep focus does what Next did
   on the focus screen of 1.5. It is offered only while both cameras are still locked at the zoom
   in use.
+- Pi Scan tells when a camera found nothing to focus on, and asks whether to focus again or to
+  go on. 1.5 went on without a message.
+- The white balance is `auto` unless `PI_SCAN_WHITE_BALANCE` names another. 1.5 always used
+  tungsten; `PI_SCAN_WHITE_BALANCE=tungsten` gives the colours of 1.5.
 - Another zoom, also one from the next disk, is set when the cameras are prepared, and then they
   have to be focused. 1.5 set it with the next test shot only.
 - A test shot leaves a kept focus alone unless the zoom has changed. 1.5 released the lock for

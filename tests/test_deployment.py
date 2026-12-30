@@ -39,6 +39,7 @@ def test_settings_file_holds_assignments_for_the_shell():
     assert settings == [
         "PI_SCAN_DISPLAY=x11",
         "PI_SCAN_INPUT=mouse",
+        "PI_SCAN_WHITE_BALANCE=auto",
         "PI_SCAN_CAMERA_ERRORS=show",
         "PI_SCAN_PEDAL=on",
     ]

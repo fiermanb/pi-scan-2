@@ -57,6 +57,7 @@ class SimulatedCamera(FakeCamera):
         self.connected = True
         self.prepared = False
         self.focus_locked = False
+        self.finds_focus = True
 
     @property
     def holds_focus(self) -> bool:
@@ -77,11 +78,12 @@ class SimulatedCamera(FakeCamera):
         self.prepared = True
         self.focus_locked = False
 
-    def autofocus_and_lock(self) -> None:
+    def autofocus_and_lock(self) -> bool:
         self.probe()
         if not self.prepared:
             raise SimulatedCameraError(f"{self.identity.identifier} is not prepared")
         self.focus_locked = True
+        return self.finds_focus
 
     def capture(self, destination_base: Path) -> Sequence[Path]:
         self.probe()

@@ -141,6 +141,36 @@ def test_gphoto_is_not_queried_when_chdk_cameras_answer():
     ]
 
 
+def test_the_cameras_get_the_white_balance_of_the_scanner(tmp_path):
+    class Transport(ReadyChdkTransport):
+        def __init__(self):
+            self.sent = []
+
+        def run(self, commands, *, connection=None):
+            self.sent.extend(commands)
+            return super().run(commands, connection=connection)
+
+    for name, value in ((None, 0), ("fluorescent", 4)):
+        transport = Transport()
+        place = tmp_path / str(value)
+        place.mkdir()
+        hardware = HardwareApplication(
+            SharedPlace(place),
+            chdk_transport=transport,
+            minimum_free_bytes=0,
+            **({} if name is None else {"white_balance": name}),
+        )
+        stick = tmp_path / f"stick-{value}"
+        stick.mkdir()
+        hardware.storage.insert(stick)
+        hardware.initialize()
+        hardware.prepare()
+        set_values = [text for text in transport.sent if "WB_MODE" in text]
+        assert len(set_values) == 2
+        assert all(f"set_prop(props.WB_MODE,{value});" in text for text in set_values)
+        hardware.close()
+
+
 def test_gphoto_is_used_when_no_chdk_camera_answers():
     cameras = PhysicalCameraDiscovery(
         chdk_transport=NoChdkTransportStub(),
@@ -705,6 +735,8 @@ class ReadyChdkTransport(ChdkTransportStub):
     def run(self, commands, *, connection=None):
         if any("get_zoom_steps" in command for command in commands):
             return ChdkProcessResult((), "1:return:20\n", "")
+        if any("get_focus_ok" in command for command in commands):
+            return ChdkProcessResult((), "1:return:1\n", "")
         return super().run(commands, connection=connection)
 
 
@@ -1390,6 +1422,7 @@ def test_a_book_goes_on_after_a_camera_was_switched_off_and_on(scanner, names):
         "state": "ready",
         "next_even_page": 2,
         "can_keep_focus": False,
+        "unfocused": [],
     }
     assert scanner.photograph() == FIRST_BOOK
     assert hardware.rescan().even_page == 2

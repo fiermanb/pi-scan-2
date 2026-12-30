@@ -36,11 +36,12 @@ class GphotoCamera:
         # DSLR settings and optical zoom remain camera-controlled, as in Pi Scan 1.5.
         self.probe()
 
-    def autofocus_and_lock(self) -> None:
+    def autofocus_and_lock(self) -> bool:
         # Many gPhoto cameras cannot retain a remote focus lock. Capture performs AF.
         self._focus_confirmed = False
         self.probe()
         self._focus_confirmed = True
+        return True
 
     def capture(self, destination_base: Path) -> Sequence[Path]:
         destination_base.parent.mkdir(parents=True, exist_ok=True)

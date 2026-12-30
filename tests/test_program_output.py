@@ -13,7 +13,12 @@ from pi_scan.cameras.gphoto import GphotoTransport
 from pi_scan.domain.session import CameraSide, SessionOperationError
 from pi_scan.events import program_output
 from pi_scan.simulator import create_simulator
-from pi_scan.ui.kivy_app import main, select_camera_errors, select_pedal
+from pi_scan.ui.kivy_app import (
+    main,
+    select_camera_errors,
+    select_pedal,
+    select_white_balance,
+)
 
 
 def chdk_error(stderr: str, stdout: str = "connected: Canon\n") -> ChdkCommandError:
@@ -106,6 +111,29 @@ class PedalSettingTests(TestCase):
     def test_a_wrong_value_is_named(self) -> None:
         with self.assertRaisesRegex(ValueError, "pedal setting 'no'; expected one of off, on"):
             select_pedal("no")
+
+
+class WhiteBalanceSettingTests(TestCase):
+    def test_the_camera_chooses_the_colours_unless_the_setting_does(self) -> None:
+        self.assertEqual(select_white_balance(None), "auto")
+        for value, chosen in (
+            ("", "auto"),
+            ("auto", "auto"),
+            ("daylight", "daylight"),
+            ("tungsten", "tungsten"),
+            ("fluorescent", "fluorescent"),
+        ):
+            with (
+                self.subTest(value=value),
+                patch.dict(os.environ, {"PI_SCAN_WHITE_BALANCE": value}),
+                patch("pi_scan.ui.kivy_app.create_app") as create,
+            ):
+                self.assertEqual(main([]), 0)
+                self.assertEqual(create.call_args.kwargs["white_balance"], chosen)
+
+    def test_a_wrong_value_is_named(self) -> None:
+        with self.assertRaisesRegex(ValueError, "white balance setting 'warm'; expected one of"):
+            select_white_balance("warm")
 
 
 class CameraErrorsSettingTests(TestCase):

@@ -156,13 +156,15 @@ Pi Scan waits for the scan disk, verifies that it can write to it, and then sear
 2. Start Pi Scan if it is not open yet. Check that it shows two different cameras, and the number of the next pages that you expect: on a disk with earlier scans it continues after the last page.
 3. Assign the cameras to the odd and even pages. Test Even and Test Odd take a test photograph and show it above the buttons of that camera; `3` does so with both cameras at once. If the pages appear upside down and on the wrong side, the cameras are reversed: swap them before focusing, and the test photographs change sides with them. The assignments are saved by camera serial number.
 4. Adjust zoom and shutter speed if necessary. Below each page, `<` chooses the previous value and `>` the next one. Take another test photograph to see the result, and press `+` to judge it by its original pixels. The chosen values are saved when the next test photograph is taken, when a button of the bottom row is used, or when Pi Scan closes. Test photographs do not consume page numbers, so this is the right time to experiment.
-5. Put two pages with plenty of printed detail against the platen and focus the cameras. Pi Scan autofocuses once and then locks the focus, for this book and for the next ones.
+5. Put two pages with plenty of printed detail against the platen and focus the cameras. Pi Scan autofocuses once and then locks the focus, for this book and for the next ones. If a camera finds nothing to focus on, for example because the platen is empty, the screen names it. Place printed pages against the platen and select Focus and lock again. Keep focus goes on with the lens as it stands, which usually gives blurred pages.
 6. Take the first pair, then enlarge and pan the previews to inspect focus. An enlarged preview is a window cut from the original pixels rather than an enlarged small picture, and it stays enlarged for the following pairs until `-` or `0` is pressed.
 7. Put the book in position and press the pedal, Space, B, or C. Both cameras capture at once. Pi Scan publishes neither page unless both JPEGs are valid. When the screen shows `Page pair captured`, both pages are completely written to the scan disk.
 8. Turn the page while the images are being processed. Check the first few pairs carefully and keep checking at intervals, because a camera that has shifted is otherwise not discovered until the book is finished.
 9. Use Rescan if the previous pair is blurred, obstructed, or otherwise wrong. The old pair is kept unless its replacement is completely written.
 10. Select Done, or press `5`, when the book is finished. Pi Scan writes everything to the scan disk, ejects it, and then shows that the disk can be removed. Do not pull the disk out before that message: a pair that is being taken at that moment is lost, and a computer may afterwards ask to check the disk for errors. The desktop may then show a notice that a drive was removed without ejecting; it can be ignored.
 11. For the next book insert a scan disk and select Begin scanning, or press Enter or `1`; then continue with step 2. The cameras stay set up, as [The Next Book](#the-next-book) describes. To go on with the same disk, take it out and insert it again. The same screen has buttons that turn off the cameras and close Pi Scan.
+
+The colours of CHDK cameras are set by their white balance. `PI_SCAN_WHITE_BALANCE` in `/etc/default/pi-scan` is `auto` unless it is changed: white paper is then white under most lamps, but the colours can differ a little from page to page. `daylight`, `tungsten` and `fluorescent` are fixed and keep all pages equal; use the one with which white paper looks white under your lamp.
 
 Before every capture Pi Scan keeps a free-space reserve of 256 MiB. The hardware command's `--minimum-free-mib` option changes that value when a different reserve is appropriate. `--storage-timeout` makes the wait for a scan disk finite instead of indefinite, and `PI_SCAN_PEDAL=off` in `/etc/default/pi-scan`, or the option `--no-gpio`, disables the GPIO pedal and its warning when no switch is wired.
 
@@ -259,6 +261,11 @@ To update a scanner, run the installer of the new release over the old one, as d
 Installing an update from removable media runs code from that media. Pi Scan therefore never installs it silently. Only accept an update from a source you trust.
 
 ## Version Notes
+
+### 2.2.0
+
+* Natural colours: the cameras now use automatic white balance, and a fixed one can be chosen
+* A warning when a camera could not focus, with the choice to focus again or go on
 
 ### 2.1.1
 
