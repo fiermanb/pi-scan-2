@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.1.1
+
+- Locked the focus of a CHDK camera only after the camera has finished focusing. A lock after
+  a fixed half second, as in 1.5, can come too early, and the camera then focuses again for
+  later pages. A camera that does not finish within five seconds is reported.
+
 ## 2.1.0
 
 ### Cameras

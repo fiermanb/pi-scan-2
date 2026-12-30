@@ -260,6 +260,10 @@ Installing an update from removable media runs code from that media. Pi Scan the
 
 ## Version Notes
 
+### 2.1.1
+
+* Waited until both cameras have finished focusing before the focus is locked
+
 ### 2.1.0
 
 * Corrected the commands to CHDK cameras, which 2.0.0 found but could not prepare

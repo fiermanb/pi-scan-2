@@ -34,7 +34,7 @@ LF line endings so Linux deployment files remain executable after Windows develo
 
 ## Release decisions
 
-- Release version selected: `2.1.0`.
+- Release version selected: `2.1.1`.
 - Keep CHDK support mandatory in hardware mode.
 - Review `MIGRATION.md`, `CHANGELOG.md`, and the physical-hardware limitation text.
 - Review the complete Git diff before staging.

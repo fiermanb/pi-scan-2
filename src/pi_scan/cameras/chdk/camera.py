@@ -20,6 +20,9 @@ _SHUTTER_VALUE = re.compile(r"^(?:[0-9]+(?:\.[0-9]+)?|[0-9]+/[0-9]+)$")
 _REMOTE_INTEGER = re.compile(r"^[0-9]+:return:(?:number:)?(?P<value>-?[0-9]+)\s*$")
 
 
+_FOCUS_DEADLINE_MS = 5000
+
+
 def quote_cli_argument(value: str) -> str:
     """Quote one chdkptp CLI argument without invoking an operating-system shell."""
     if "\x00" in value or "\r" in value or "\n" in value:
@@ -165,12 +168,20 @@ class ChdkCamera:
         )
 
     def autofocus_and_lock(self) -> None:
-        """Run autofocus against the platen and retain that focus for scanning."""
+        """Run autofocus against the platen and retain that focus for scanning.
+
+        The camera reports with get_shooting that it has finished focusing. A lock before
+        that moment does not hold the distance, so the button stays half pressed until then.
+        """
         self._focused_zoom = None
         self.transport.run(
             [
-                "=set_aflock(0); sleep(50); press('shoot_half'); sleep(500); "
-                "release('shoot_half'); sleep(50); set_aflock(1); sleep(50); return true"
+                "=set_aflock(0); sleep(50); press('shoot_half'); local waited=0; "
+                "repeat sleep(10); waited=waited+10 "
+                f"until get_shooting() or waited>={_FOCUS_DEADLINE_MS}; "
+                "local ready=get_shooting(); if ready then set_aflock(1); sleep(50) end; "
+                "release('shoot_half'); sleep(50); "
+                "if not ready then error('the camera did not finish focusing') end; return true"
             ],
             connection=self.device.connection,
         )

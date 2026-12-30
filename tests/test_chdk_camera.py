@@ -159,8 +159,15 @@ class ChdkCameraTests(TestCase):
         ChdkCamera(make_device(), transport).autofocus_and_lock()
         command = transport.calls[0][0][0]
         self.assertIn("set_aflock(0)", command)
-        self.assertIn("press('shoot_half')", command)
-        self.assertIn("set_aflock(1)", command)
+        steps = [
+            "press('shoot_half')",
+            "until get_shooting() or waited>=5000",
+            "if ready then set_aflock(1)",
+            "release('shoot_half')",
+            "if not ready then error(",
+        ]
+        places = [command.index(step) for step in steps]
+        self.assertEqual(places, sorted(places))
 
     def focused_camera(self, transport=None) -> ChdkCamera:
         camera = ChdkCamera(make_device(), transport or RecordingTransport(stdout="1:return:9"))
