@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.3.0
+
+- Restored the touch controls of the pictures, for test shots and for captured pages: spread two
+  fingers to enlarge, drag with one finger, pinch to see the whole page. Both pages move
+  together, as in 1.5.
+- Added the double tap, or double click, which enlarges a spot or goes back to the whole page.
+- Made an enlarged page follow a finger or a key at once, and kept it inside its own place.
+
 ## 2.2.0
 
 - Changed the white balance of CHDK cameras from tungsten to automatic, so that white paper is

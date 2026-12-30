@@ -70,6 +70,15 @@ class PreviewViewport:
             offset_y=min(max(self.offset_y + delta_y, -1.0), 1.0),
         )
 
+    def within(self, page: tuple[int, int], place: tuple[float, float]) -> "PreviewViewport":
+        """The viewport of which a place on the screen shows nothing outside the page."""
+        reach_x, reach_y = (max(1.0 - place[axis] / page[axis], 0.0) for axis in (0, 1))
+        return replace(
+            self,
+            offset_x=min(max(self.offset_x, -reach_x), reach_x),
+            offset_y=min(max(self.offset_y, -reach_y), reach_y),
+        )
+
 
 @dataclass(frozen=True, slots=True)
 class Picture:
@@ -80,6 +89,9 @@ class Picture:
 
     path: str
     number: int
+    # Of an unscaled window: the size of its page, and where on the page its centre lies.
+    page_size: tuple[int, int] | None = None
+    centre: tuple[float, float] = (0.0, 0.0)
 
 
 @dataclass(frozen=True, slots=True)
@@ -168,6 +180,19 @@ class ScannerViewState:
     @property
     def enlarged(self) -> bool:
         return self.viewport.scale > 1.0 and self.has_pictures
+
+    def detail_shift(self, detail: Picture, place: tuple[float, float]) -> tuple[int, int]:
+        """How far a window stands from the middle of its place, in pixels.
+
+        It follows the viewport at once, while a new window is still being cut.
+        """
+        if detail.page_size is None:
+            return 0, 0
+        viewport = self.viewport.within(detail.page_size, place)
+        return (
+            round((detail.centre[0] - viewport.offset_x) * detail.page_size[0] / 2),
+            round((detail.centre[1] - viewport.offset_y) * detail.page_size[1] / 2),
+        )
 
     def page_view(self, screen: UiScreen) -> PageView:
         fitted = self.pictures(screen)
@@ -269,6 +294,28 @@ class ScannerViewModel:
 
     def pan_preview(self, delta_x: float, delta_y: float) -> ScannerViewState:
         self.state = replace(self.state, viewport=self.state.viewport.panned(delta_x, delta_y))
+        return self.state
+
+    def enlarge_preview(self, x: float, y: float) -> ScannerViewState:
+        """Show the original pixels around a spot, given from -1.0 to 1.0 over the page."""
+        self.state = replace(
+            self.state,
+            viewport=PreviewViewport().zoomed(1.25).panned(x, y),
+            even_detail=None,
+            odd_detail=None,
+        )
+        return self.state
+
+    def drag_preview(
+        self, delta_x: float, delta_y: float, place: tuple[float, float]
+    ) -> ScannerViewState:
+        """Move the enlarged pages by a number of pixels, as a finger does."""
+        detail = self.state.even_detail or self.state.odd_detail
+        if self.state.enlarged and detail is not None and detail.page_size is not None:
+            width, height = detail.page_size
+            viewport = self.state.viewport.within(detail.page_size, place)
+            viewport = viewport.panned(-2 * delta_x / width, -2 * delta_y / height)
+            self.state = replace(self.state, viewport=viewport.within(detail.page_size, place))
         return self.state
 
     def close(self) -> ScannerViewState:
@@ -415,8 +462,8 @@ class ScannerViewModel:
         elif event.kind is EventKind.DETAIL_READY:
             state = replace(
                 state,
-                even_detail=self._picture(event.details.get("even_detail")),
-                odd_detail=self._picture(event.details.get("odd_detail")),
+                even_detail=self._detail(event, "even"),
+                odd_detail=self._detail(event, "odd"),
             )
         elif event.kind is EventKind.OPERATION_FAILED:
             error = _optional_string(event.details.get("error")) or event.message
@@ -442,6 +489,14 @@ class ScannerViewModel:
         self._picture_count += 1
         return Picture(path, self._picture_count)
 
+    def _detail(self, event: ApplicationEvent, side: str) -> Picture | None:
+        picture = self._picture(event.details.get(f"{side}_detail"))
+        page_size = _numbers(event.details.get(f"{side}_detail_page_size"))
+        centre = _numbers(event.details.get(f"{side}_detail_centre"))
+        if picture is None or page_size is None or centre is None:
+            return picture
+        return replace(picture, page_size=(int(page_size[0]), int(page_size[1])), centre=centre)
+
 
 def _without_the_book(state: ScannerViewState) -> ScannerViewState:
     """What is left after a finished book: the cameras, which can still be turned off."""
@@ -452,6 +507,15 @@ def _without_the_book(state: ScannerViewState) -> ScannerViewState:
         odd_backend=state.odd_backend,
         warning=state.warning,
     )
+
+
+def _numbers(value: JsonValue) -> tuple[float, float] | None:
+    if not isinstance(value, list) or len(value) != 2:
+        return None
+    first, second = value
+    if not isinstance(first, int | float) or not isinstance(second, int | float):
+        return None
+    return first, second
 
 
 def _focus_warning(sides: JsonValue) -> str | None:

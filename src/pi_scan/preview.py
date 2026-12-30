@@ -32,11 +32,23 @@ class PreviewPair:
 
 
 @dataclass(frozen=True, slots=True)
+class DetailImage(PreviewImage):
+    """An unscaled window of a page.
+
+    The centre runs from -1.0 to 1.0 over the page. Near an edge it is not the one that was
+    asked for, because the window stays inside the page.
+    """
+
+    page_size: tuple[int, int]
+    centre: tuple[float, float]
+
+
+@dataclass(frozen=True, slots=True)
 class DetailPair:
     """The inspected window of each page. A page without a photograph has none."""
 
-    even: PreviewImage | None
-    odd: PreviewImage | None
+    even: DetailImage | None
+    odd: DetailImage | None
 
 
 class PreviewGenerator:
@@ -79,9 +91,8 @@ class PreviewGenerator:
         native resolution in tiles; this cuts one native-resolution window
         instead, which stays inside the texture limits of the Pi's GPU.
 
-        `size` is the place of the window on the screen, in pixels. A larger window
-        would be reduced to fit there, and one pixel of the page would no longer be
-        one pixel of the screen.
+        `size` is that of the window in pixels. One pixel of the page is one pixel of
+        the screen.
         """
         photographs = {"even": _jpeg(capture.even_files), "odd": _jpeg(capture.odd_files)}
         pages = (capture.even_page, capture.odd_page)
@@ -112,7 +123,7 @@ class PreviewGenerator:
 
         def cut(
             side: str, page: int, transpose: Image.Transpose, rotation_degrees: int
-        ) -> PreviewImage | None:
+        ) -> DetailImage | None:
             source = photographs.get(side)
             if source is None:
                 return None
@@ -135,7 +146,7 @@ class PreviewGenerator:
         centre_y: float,
         window: tuple[int, int],
         side: str,
-    ) -> PreviewImage:
+    ) -> DetailImage:
         if not -1.0 <= centre_x <= 1.0 or not -1.0 <= centre_y <= 1.0:
             raise ValueError("detail centre must be within -1.0 and 1.0")
         self.directory.mkdir(parents=True, exist_ok=True)
@@ -150,7 +161,9 @@ class PreviewGenerator:
                 image = ImageOps.exif_transpose(opened)
                 image.load()
                 image = image.transpose(transpose)
-                image = image.crop(_detail_box(image.size, window, centre_x, centre_y))
+                page_size = image.size
+                box = _detail_box(page_size, window, centre_x, centre_y)
+                image = image.crop(box)
                 if image.mode != "RGB":
                     image = image.convert("RGB")
                 image.save(temporary, format="JPEG", quality=92)
@@ -162,7 +175,11 @@ class PreviewGenerator:
             raise PreviewError(f"failed to inspect {source}: {error}") from error
         finally:
             temporary.unlink(missing_ok=True)
-        return PreviewImage(page, target, width, height, rotation_degrees)
+        centre = (
+            (box[0] + box[2]) / page_size[0] - 1.0,
+            1.0 - (box[1] + box[3]) / page_size[1],
+        )
+        return DetailImage(page, target, width, height, rotation_degrees, page_size, centre)
 
     def generate_test(
         self,

@@ -551,6 +551,75 @@ class ScannerViewModelTests(TestCase):
         self.assertEqual((state.even_detail, state.odd_detail), (None, None))
         self.assertEqual(state.page_view(UiScreen.CAPTURE), PageView(page, None))
 
+    def inspected(self, **details) -> ScannerViewModel:
+        """A view model that shows a window of 300 by 300 pixels in a place of 100 by 100."""
+        runner = ApplicationCommandRunner(RecordingApplication())
+        self.addCleanup(runner.shutdown)
+        bridge = UiEventBridge()
+        view_model = ScannerViewModel(runner, bridge)
+        view_model.state = ScannerViewState(
+            screen=UiScreen.CAPTURE,
+            even_preview=Picture("0.jpg", 1),
+            viewport=PreviewViewport(1.25),
+        )
+        window = {
+            "even_detail": "detail.jpg",
+            "even_detail_page_size": [1000, 2000],
+            "even_detail_centre": [0.0, 0.0],
+        }
+        bridge(ApplicationEvent(EventKind.DETAIL_READY, "detail", window | details))
+        view_model.poll()
+        return view_model
+
+    def test_an_enlarged_page_follows_the_finger(self) -> None:
+        view_model = self.inspected()
+        place = (100, 100)
+        view_model.drag_preview(50, -20, place)
+        state = view_model.drag_preview(10, 0, place)
+        self.assertAlmostEqual(state.viewport.offset_x, -0.12)
+        self.assertAlmostEqual(state.viewport.offset_y, 0.02)
+        self.assertEqual(state.detail_shift(state.even_detail, place), (60, -20))
+        # A window that was cut elsewhere stands where its part of the page belongs.
+        moved = replace(state.even_detail, centre=(-0.12, 0.02))
+        self.assertEqual(state.detail_shift(moved, place), (0, 0))
+
+    def test_a_finger_does_not_push_the_page_out_of_its_place(self) -> None:
+        view_model, place = self.inspected(), (100, 100)
+        # The edge of the page is the edge of the place, and the way back begins at once.
+        for delta, offset in ((-5000, 0.9), (10, 0.88), (5000, -0.9)):
+            state = view_model.drag_preview(delta, 0, place)
+            self.assertAlmostEqual(state.viewport.offset_x, offset)
+        # The keys can go further than the edge. The picture does not.
+        state = view_model.pan_preview(-1.0, 0.0)
+        self.assertEqual(state.detail_shift(state.even_detail, place), (450, 0))
+        # A page that is smaller than its place stays in the middle.
+        self.assertEqual(state.detail_shift(state.even_detail, (1500, 2500)), (0, 0))
+
+    def test_there_is_nothing_to_drag_before_the_window_is_there(self) -> None:
+        view_model = self.inspected(even_detail_page_size=None)
+        state = view_model.state
+        self.assertEqual(state.detail_shift(state.even_detail, (100, 100)), (0, 0))
+        self.assertIs(view_model.drag_preview(10, 10, (100, 100)), state)
+        view_model = self.inspected()
+        view_model.reset_preview()
+        state = view_model.state
+        self.assertIs(view_model.drag_preview(10, 10, (100, 100)), state)
+
+    def test_a_spot_can_be_enlarged(self) -> None:
+        view_model = self.inspected()
+        state = view_model.enlarge_preview(0.4, -0.6)
+        self.assertTrue(state.enlarged)
+        self.assertEqual(state.viewport, PreviewViewport(1.25, 0.4, -0.6))
+        # The former window shows another part of the page.
+        self.assertIsNone(state.even_detail)
+
+    def test_a_window_with_wrong_numbers_is_shown_without_them(self) -> None:
+        for value in (None, [1], ["a", 2], 5):
+            with self.subTest(value=value):
+                state = self.inspected(even_detail_page_size=value).state
+                self.assertEqual(state.even_detail.path, "detail.jpg")
+                self.assertIsNone(state.even_detail.page_size)
+
     def test_a_picture_of_the_same_name_is_a_new_picture(self) -> None:
         test_shot = ApplicationEvent(
             EventKind.TEST_CAPTURE_SUCCEEDED, "test", {"side": "even", "preview": "test-even.jpg"}

@@ -200,6 +200,19 @@ class PreviewGeneratorTests(TestCase):
             detail = generator.generate_detail(capture, 0.0, 0.0, (5000, 5000))
             self.assertEqual((detail.even.width, detail.even.height), (200, 200))
 
+    def test_detail_window_tells_where_it_lies_on_the_page(self) -> None:
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            capture = capture_result(root, size=(400, 200))
+            generator = PreviewGenerator(root / "previews")
+            for asked, centre in (((0.0, 0.5), (0.0, 0.5)), ((1.0, -1.0), (0.5, -0.9))):
+                with self.subTest(asked=asked):
+                    detail = generator.generate_detail(capture, *asked, (100, 40))
+                    for page in (detail.even, detail.odd):
+                        self.assertEqual(page.page_size, (200, 400))
+                        self.assertAlmostEqual(page.centre[0], centre[0])
+                        self.assertAlmostEqual(page.centre[1], centre[1])
+
     def test_detail_window_shows_the_pixels_of_the_page(self) -> None:
         with TemporaryDirectory() as directory:
             root = Path(directory)

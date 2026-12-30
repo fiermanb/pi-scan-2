@@ -482,6 +482,8 @@ class PiScanApplication:
             if window is not None:
                 details[f"{side}_detail"] = str(window.path)
                 details[f"{side}_detail_size"] = [window.width, window.height]
+                details[f"{side}_detail_page_size"] = list(window.page_size)
+                details[f"{side}_detail_centre"] = list(window.centre)
         self._emit(EventKind.DETAIL_READY, "Full-resolution detail ready", details)
         return detail
 

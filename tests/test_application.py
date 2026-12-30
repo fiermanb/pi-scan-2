@@ -532,6 +532,9 @@ class ApplicationTests(TestCase):
             self.assertEqual(ready.kind, EventKind.DETAIL_READY)
             self.assertEqual(ready.details[f"{tested}_detail_size"], [10, 16])
             self.assertEqual(ready.details["centre"], [0.25, 0.0])
+            self.assertEqual(ready.details[f"{tested}_detail_page_size"], [20, 40])
+            # Eight pixels remain on the left of the window, and two on the right.
+            self.assertAlmostEqual(ready.details[f"{tested}_detail_centre"][0], 0.3)
             self.assertNotIn(f"{empty}_detail", ready.details)
             application.test_cameras()
             application.inspect_detail(0.0, 0.0, (10, 16))

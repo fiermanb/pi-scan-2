@@ -22,17 +22,17 @@ that boundary.
 - Two cameras, prepared as described in `CAMERAS.md`, with their USB cables.
 - One USB stick or card reader for the scans. Pi Scan requires exactly one
   removable USB volume and will not touch a volume that carries the system.
-- The source distribution of this release, `pi_scan-2.2.0.tar.gz`.
+- The source distribution of this release, `pi_scan-2.3.0.tar.gz`.
 
 On a development machine you need only Python 3.13; the simulator runs without
 any camera, GPIO, or removable media.
 
 ## Which artifact to use
 
-- **Source distribution** (`pi_scan-2.2.0.tar.gz`) for the scanner. It carries
+- **Source distribution** (`pi_scan-2.3.0.tar.gz`) for the scanner. It carries
   `deploy/` and `pyproject.toml`, which the installer needs in order to pull the
   `ui` and `hardware` extras.
-- **Wheel** (`pi_scan-2.2.0-py3-none-any.whl`) for a machine that only needs the
+- **Wheel** (`pi_scan-2.3.0-py3-none-any.whl`) for a machine that only needs the
   simulator, or for the in-field update path described below.
 - **Git checkout** for development.
 
@@ -62,7 +62,7 @@ first start takes a few minutes and ends with the desktop.
 
 On the computer that holds the archive, in the folder of the archive:
 
-    scp pi_scan-2.2.0.tar.gz pi@piscan.local:
+    scp pi_scan-2.3.0.tar.gz pi@piscan.local:
     ssh pi@piscan.local
 
 If the name `piscan.local` is not found, use the network address of the
@@ -82,8 +82,8 @@ the account, and each command runs only when the one before it has succeeded:
     sudo unzip -q -o chdkptp.zip -d /opt &&
     sudo ln -sfn /opt/chdkptp-r1528/chdkptp.sh /usr/local/bin/chdkptp &&
     sudo cp /opt/chdkptp-r1528/udev/99-ptp-canon-disable-gphoto.rules /etc/udev/rules.d/ &&
-    tar -xzf pi_scan-2.2.0.tar.gz &&
-    cd pi_scan-2.2.0 &&
+    tar -xzf pi_scan-2.3.0.tar.gz &&
+    cd pi_scan-2.3.0 &&
     sudo sh deploy/install.sh
 
 It updates the system, switches off the blanking of the screen, installs
@@ -127,6 +127,10 @@ remain alternatives rather than a combination. For a touchscreen:
 
     sudo sed -i 's/^PI_SCAN_INPUT=.*/PI_SCAN_INPUT=touch/' /etc/default/pi-scan
 
+The gestures of two fingers need `PI_SCAN_INPUT=touch`, and an account in the group
+`input`. The first account of Raspberry Pi OS is in it; for another account, here
+`scanner`, run `sudo usermod -a -G input scanner` and restart.
+
 Other choices are options of the program, such as `--minimum-free-mib`;
 `/opt/pi-scan/venv/bin/pi-scan-ui --help` lists them. Add one to the
 line `Exec` of `~/.local/share/applications/pi-scan.desktop`, behind `--hardware`
@@ -160,8 +164,8 @@ Raspberry Pi OS only. It expects:
 
 Then, as the account that uses the desktop:
 
-    tar -xzf pi_scan-2.2.0.tar.gz
-    cd pi_scan-2.2.0
+    tar -xzf pi_scan-2.3.0.tar.gz
+    cd pi_scan-2.3.0
     sudo sh deploy/install.sh
 
 ## What the installer does
