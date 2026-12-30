@@ -7,10 +7,11 @@ from unittest import TestCase
 from unittest.mock import patch
 
 from pi_scan.touch import (
-    Gesture,
-    PinchTracker,
+    Finger,
+    FingerTracker,
     TapDetector,
     TouchscreenReader,
+    TwoFingers,
     find_touchscreen,
 )
 
@@ -27,62 +28,84 @@ def lifted(slot):
     return [(3, 0x2F, slot), (3, 0x39, -1)]
 
 
-class PinchTests(TestCase):
-    def gestures(self, tracker, *events):
-        return [gesture for event in events if (gesture := tracker.feed(*event)) is not None]
-
-    def two_down(self, tracker, distance):
-        self.assertEqual(
-            self.gestures(
-                tracker,
-                *finger(0, 300, 200, down=True),
-                REPORT,
-                *finger(1, 300 + distance, 200, down=True),
-                REPORT,
-            ),
-            [],
-        )
-        self.assertEqual(tracker.fingers, 2)
-
-    def test_fingers_that_move_apart_or_together_are_a_gesture(self) -> None:
-        for distance, expected in (
-            (100, []),
-            (124, []),
-            (125, [Gesture.SPREAD]),
-            (81, []),
-            (80, [Gesture.PINCH]),
+class FingerTests(TestCase):
+    def test_the_fingers_are_known_after_each_report(self) -> None:
+        tracker = FingerTracker((800, 400))
+        reports = []
+        for event in (
+            *finger(0, 400, 100, down=True),
+            REPORT,
+            *finger(1, 800, 400, down=True),
+            *finger(0, 200, 100),
+            REPORT,
+            *lifted(0),
+            REPORT,
+            (3, 0x2F, 0),
+            (3, 0x39, 102),
+            (3, 0x35, 0),
+            (1, 330, 1),
+            (3, 0, 5),
+            REPORT,
+            (0, 3, 0),
+            REPORT,
         ):
-            with self.subTest(distance=distance):
-                tracker = PinchTracker()
-                self.two_down(tracker, 100)
-                moved = self.gestures(tracker, *finger(1, 300 + distance, 200), REPORT)
-                self.assertEqual(moved, expected)
+            report = tracker.feed(*event)
+            if report is not None:
+                reports.append(set(report))
+        first = Finger(100, (0.5, 0.25), (0.5, 0.25))
+        moved = Finger(100, (0.5, 0.25), (0.25, 0.25))
+        second = Finger(101, (1.0, 1.0), (1.0, 1.0))
+        again = Finger(102, (0.0, 0.25), (0.0, 0.25))
+        expected = [{first}, {moved, second}, {second}, {again, second}, set()]
+        self.assertEqual(reports, expected)
 
-    def test_one_movement_can_go_both_ways(self) -> None:
-        tracker = PinchTracker()
-        self.two_down(tracker, 100)
-        moved = [
-            self.gestures(tracker, *finger(1, 300 + distance, 200), REPORT)
-            for distance in (130, 140, 100)
-        ]
-        self.assertEqual(moved, [[Gesture.SPREAD], [], [Gesture.PINCH]])
 
-    def test_another_number_of_fingers_starts_again(self) -> None:
-        tracker = PinchTracker()
-        self.two_down(tracker, 100)
-        self.assertEqual(self.gestures(tracker, *lifted(1), REPORT), [])
-        self.assertEqual(tracker.fingers, 1)
-        self.assertEqual(self.gestures(tracker, *finger(0, 900, 900), REPORT), [])
-        again = self.gestures(tracker, *finger(1, 900, 500, down=True), REPORT)
-        self.assertEqual(again, [])
-        third = self.gestures(tracker, *finger(2, 0, 0, down=True), *finger(1, 900, 0), REPORT)
-        self.assertEqual(third, [])
-        # After lost events the fingers are not known any more.
-        tracker.feed(0, 3, 0)
-        self.assertEqual(tracker.fingers, 0)
+class TwoFingerTests(TestCase):
+    WINDOW = (800, 480)
+    # What a touchscreen reports for a point of the window, for each way to turn the screen.
+    TURNED = (
+        lambda x, y: (x, 1 - y),
+        lambda x, y: (y, x),
+        lambda x, y: (1 - x, y),
+        lambda x, y: (1 - y, 1 - x),
+    )
+    PRESSED = (200, 100)
 
-    def test_other_events_say_nothing(self) -> None:
-        self.assertEqual(self.gestures(PinchTracker(), (1, 330, 1), (3, 0, 5), REPORT), [])
+    def follow(self, gesture, turned, *places, number=5):
+        def reported(place):
+            return turned(place[0] / self.WINDOW[0], place[1] / self.WINDOW[1])
+
+        first, second = (reported(place) for place in places)
+        fingers = (
+            Finger(number, reported(self.PRESSED), first),
+            Finger(number + 1, second, second),
+        )
+        return gesture.follow(fingers, self.PRESSED, self.WINDOW)
+
+    def test_they_enlarge_and_move_what_lies_under_them(self) -> None:
+        for index, turned in enumerate(self.TURNED):
+            with self.subTest(turned=index):
+                gesture = TwoFingers()
+                self.assertIsNone(self.follow(gesture, turned, (200, 100), (300, 100)))
+                movement = self.follow(gesture, turned, (150, 120), (350, 120))
+                self.assertAlmostEqual(movement.factor, 2.0)
+                for value, expected in zip(
+                    (*movement.spot, *movement.shift), (250, 100, 0, 20), strict=True
+                ):
+                    self.assertAlmostEqual(value, expected)
+                movement = self.follow(gesture, turned, (150, 120), (250, 120))
+                self.assertAlmostEqual(movement.factor, 0.5)
+
+    def test_other_fingers_begin_another_movement(self) -> None:
+        gesture, turned = TwoFingers(), self.TURNED[0]
+        near, far = ((200, 100), (300, 100)), ((200, 100), (700, 100))
+        self.assertIsNone(self.follow(gesture, turned, *near))
+        self.assertIsNone(self.follow(gesture, turned, *far, number=7))
+        self.assertIsNotNone(self.follow(gesture, turned, *near, number=7))
+        self.assertIsNone(gesture.follow((), self.PRESSED, self.WINDOW))
+        self.assertIsNone(self.follow(gesture, turned, *far, number=7))
+        # Fingers on one spot have no distance.
+        self.assertIsNotNone(self.follow(gesture, turned, near[0], near[0], number=7))
 
 
 class TapTests(TestCase):
@@ -106,6 +129,14 @@ class TapTests(TestCase):
                     results.append(taps.release(up_x, up_y, up))
                 self.assertEqual(results, expected)
         self.assertFalse(TapDetector(movement=12, distance=40).release(0, 0, 0.0))
+
+    def test_a_touch_of_two_fingers_is_no_tap(self) -> None:
+        taps = TapDetector(movement=12, distance=40)
+        for time in (0.0, 0.2, 0.4):
+            taps.press(10, 10, time)
+            if time == 0.2:
+                taps.cancel()
+            self.assertFalse(taps.release(10, 10, time + 0.1))
 
 
 class TouchscreenTests(TestCase):
@@ -136,15 +167,17 @@ class TouchscreenTests(TestCase):
     def test_the_reader_reports_and_stops(self) -> None:
         reported, done = [], Event()
 
-        def sink(gesture):
-            reported.append(gesture)
-            done.set()
+        def sink():
+            reported.append(len(reader.fingers))
+            if len(reported) == 2:
+                done.set()
 
         events = [
             *finger(0, 0, 0, down=True),
             *finger(1, 100, 0, down=True),
             REPORT,
-            *finger(1, 200, 0),
+            REPORT,
+            *lifted(1),
             REPORT,
         ]
         data = b"".join(struct.pack("llHHi", 0, 0, *event) for event in events)
@@ -161,12 +194,12 @@ class TouchscreenTests(TestCase):
                     lambda path, flags: real_open(path, flags | getattr(os, "O_BINARY", 0)),
                 ),
             ):
-                reader = TouchscreenReader(sink, find=lambda: node)
+                reader = TouchscreenReader(sink, find=lambda: node, ranges=lambda _: (100, 100))
                 reader.start()
                 self.assertTrue(done.wait(5))
                 reader.close()
-        self.assertEqual(reported, [Gesture.SPREAD])
-        self.assertEqual(reader.fingers, 0)
+        self.assertEqual(reported, [2, 1])
+        self.assertEqual(reader.fingers, ())
 
     def test_no_touchscreen_or_no_right_to_read_it_is_no_failure(self) -> None:
         for find in (lambda: None, lambda: Path("missing") / "event0"):

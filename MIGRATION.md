@@ -37,8 +37,9 @@ appliance checkout.
   and the `pi-scan.conf` of its disk goes before them. The button Keep focus does what Next did
   on the focus screen of 1.5. It is offered only while both cameras are still locked at the zoom
   in use.
-- As in 1.5, two fingers enlarge the pages and one finger moves them. An enlarged page always
-  shows its original pixels; 1.5 also had the sizes in between. The double tap is new.
+- As in 1.5, two fingers enlarge the pages, one finger moves them, and the buttons `+`, `-` and
+  `0` stand beside them. The double tap is new, and so are the bounds: a page is not made
+  smaller than its place, nor larger than twice its original pixels, nor moved out of its place.
 - Pi Scan tells when a camera found nothing to focus on, and asks whether to focus again or to
   go on. 1.5 went on without a message.
 - The white balance is `auto` unless `PI_SCAN_WHITE_BALANCE` names another. 1.5 always used

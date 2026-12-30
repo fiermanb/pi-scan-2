@@ -66,24 +66,29 @@ class KivyBoundaryTests(TestCase):
             set(),
         )
 
-    def test_previews_keep_their_places_when_they_are_touched(self) -> None:
-        # A scatter that accepts a touch follows it, and moves to the front of its parent.
-        # The order of the widgets in a row is their place on the screen.
+    def test_pages_stay_in_their_places_with_buttons_beside_them(self) -> None:
+        # Only a stencil keeps an enlarged page from covering the rest of the screen.
         import pi_scan.ui.kivy_app
 
         source = Path(pi_scan.ui.kivy_app.__file__).read_text(encoding="utf-8")
+        nodes = list(ast.walk(ast.parse(source)))
         panes = [
-            node
-            for node in ast.walk(ast.parse(source))
-            if isinstance(node, ast.Call)
-            and isinstance(node.func, ast.Name)
-            and node.func.id == "scatter_type"
+            [base.id for base in node.bases if isinstance(base, ast.Name)]
+            for node in nodes
+            if isinstance(node, ast.ClassDef) and node.name == "PagePane"
         ]
-        self.assertEqual(len(panes), 1)
-        options = {keyword.arg: ast.literal_eval(keyword.value) for keyword in panes[0].keywords}
-        self.assertEqual(
-            options, {"do_rotation": False, "do_scale": False, "do_translation": False}
+        self.assertEqual(panes, [["StencilView"]])
+        column = next(
+            node
+            for node in nodes
+            if isinstance(node, ast.FunctionDef) and node.name == "_zoom_column"
         )
+        names = {
+            node.elts[0].value
+            for node in ast.walk(column)
+            if isinstance(node, ast.Tuple) and isinstance(node.elts[0], ast.Constant)
+        }
+        self.assertEqual(names, {"+", "-", "0"})
 
     def test_the_window_has_every_screen(self) -> None:
         # Kivy refuses to show a screen that was not added, and the window would close.
@@ -135,22 +140,6 @@ class KivyBoundaryTests(TestCase):
         self.assertEqual(set(allowed), buttons)
         for command, permission in allowed.items():
             self.assertEqual(permission, _PERMISSIONS[ApplicationCommand[command]])
-
-    def test_a_place_without_a_picture_stays_empty(self) -> None:
-        """Kivy draws an image without a picture as a white area."""
-        import pi_scan.ui.kivy_app
-
-        source = Path(pi_scan.ui.kivy_app.__file__).read_text(encoding="utf-8")
-        images = [
-            node
-            for node in ast.walk(ast.parse(source))
-            if isinstance(node, ast.Call)
-            and isinstance(node.func, ast.Name)
-            and node.func.id in {"Image", "image_type"}
-        ]
-        self.assertEqual(len(images), 1)
-        options = {keyword.arg: ast.literal_eval(keyword.value) for keyword in images[0].keywords}
-        self.assertEqual(options["opacity"], 0)
 
     def test_the_screen_names_each_setting(self) -> None:
         for setting, value, text in (

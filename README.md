@@ -40,9 +40,9 @@ On the screen with the camera settings, these keys choose the previous and the n
 * `U` and `I` for the zoom of the even camera, `O` and `P` for that of the odd camera
 * `H` and `J` for the shutter speed of the even camera, `K` and `L` for that of the odd camera
 
-Use `+`, `-`, and `0` to enlarge, reduce, and reset the pictures on the screen: the test photographs, or the previews of the last pair. While they are enlarged, pan them with the arrow keys, WASD, or `2`, `4`, `6`, and `8`.
+Use `+`, `-`, and `0`, or the buttons of the same names beside the pages, to enlarge, reduce, and reset the pictures on the screen: the test photographs, or the previews of the last pair. While they are enlarged, pan them with the arrow keys, WASD, or `2`, `4`, `6`, and `8`.
 
-On a touchscreen, spread two fingers on a page to enlarge it at that spot, drag it with one finger, and pinch to see the whole page again. A double tap enlarges as well, and a second one goes back. With a mouse, double-click and drag. Both pages always move together.
+On a touchscreen, spread or pinch two fingers to give the pages any size, up to twice that of the original pixels, and drag them with one finger. A double tap shows the original pixels at that spot, and a second one the whole page. With a mouse, double-click and drag. Both pages always move together.
 
 During scanning, Space, B, or C captures a page pair. R rescans the previous pair. X starts recovery after a camera failure. A key that is held down acts once, unless it enlarges, reduces, or pans the pictures.
 
@@ -159,7 +159,7 @@ Pi Scan waits for the scan disk, verifies that it can write to it, and then sear
 3. Assign the cameras to the odd and even pages. Test Even and Test Odd take a test photograph and show it above the buttons of that camera; `3` does so with both cameras at once. If the pages appear upside down and on the wrong side, the cameras are reversed: swap them before focusing, and the test photographs change sides with them. The assignments are saved by camera serial number.
 4. Adjust zoom and shutter speed if necessary. Below each page, `<` chooses the previous value and `>` the next one. Take another test photograph to see the result, and enlarge it to judge it by its original pixels. The chosen values are saved when the next test photograph is taken, when a button of the bottom row is used, or when Pi Scan closes. Test photographs do not consume page numbers, so this is the right time to experiment.
 5. Put two pages with plenty of printed detail against the platen and focus the cameras. Pi Scan autofocuses once and then locks the focus, for this book and for the next ones. If a camera finds nothing to focus on, for example because the platen is empty, the screen names it. Place printed pages against the platen and select Focus and lock again. Keep focus goes on with the lens as it stands, which usually gives blurred pages.
-6. Take the first pair, then enlarge and pan the previews to inspect focus. An enlarged preview is a window cut from the original pixels rather than an enlarged small picture, and it stays enlarged for the following pairs until you pinch, double-tap, or press `-` or `0`.
+6. Take the first pair, then enlarge and pan the previews to inspect focus. An enlarged preview is drawn from the photograph itself, and it stays enlarged for the following pairs until you select `0`.
 7. Put the book in position and press the pedal, Space, B, or C. Both cameras capture at once. Pi Scan publishes neither page unless both JPEGs are valid. When the screen shows `Page pair captured`, both pages are completely written to the scan disk.
 8. Turn the page while the images are being processed. Check the first few pairs carefully and keep checking at intervals, because a camera that has shifted is otherwise not discovered until the book is finished.
 9. Use Rescan if the previous pair is blurred, obstructed, or otherwise wrong. The old pair is kept unless its replacement is completely written.
@@ -263,6 +263,10 @@ To update a scanner, run the installer of the new release over the old one, as d
 Installing an update from removable media runs code from that media. Pi Scan therefore never installs it silently. Only accept an update from a source you trust.
 
 ## Version Notes
+
+### 2.3.1
+
+* Any size between the whole page and twice the original pixels, with the fingers, the keys, or the buttons `+`, `-` and `0` beside the pages
 
 ### 2.3.0
 

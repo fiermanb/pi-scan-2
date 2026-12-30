@@ -955,12 +955,9 @@ def test_operator_sets_up_the_cameras_from_the_keyboard(tmp_path):
         press("+", "6")
         state = view_model.poll()
         assert state.enlarged
-        view_model.request_detail(state.viewport.offset_x, state.viewport.offset_y, (50, 40))
-        view = settled().page_view(UiScreen.PREPARATION)
-        assert view.unscaled
-        for picture in (view.even, view.odd):
-            with Image.open(picture.path) as opened:
-                assert opened.size == (50, 40)
+        for picture in state.pictures(UiScreen.PREPARATION):
+            with Image.open(picture.photograph) as opened:
+                assert picture.page_size == (opened.height, opened.width)
 
         press("5")
         state = settled()
@@ -1074,7 +1071,6 @@ def exchange(tmp_path):
         "test_cameras",
         "test_capture",
         "configure_camera",
-        "inspect_detail",
         "save_debug_logs",
         "apply_update",
         "finish",
@@ -1084,7 +1080,6 @@ def test_a_command_leaves_an_exchanged_stick_alone(exchange, command):
     arguments = {
         "test_capture": ("canon-1",),
         "configure_camera": ("canon-1",),
-        "inspect_detail": (0.5, 0.5, (50, 40)),
     }.get(command, ())
     options = {"zoom": "7"} if command == "configure_camera" else {}
     before = files_of(exchange.second)

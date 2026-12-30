@@ -5,6 +5,7 @@ import math
 import os
 from collections.abc import Sequence
 from contextlib import suppress
+from functools import partial
 from pathlib import Path
 
 from pi_scan import __version__
@@ -19,9 +20,10 @@ from pi_scan.commands import (
 from pi_scan.events import ApplicationEvent, EventKind
 from pi_scan.hardware import GpioZeroPedal, Pedal, PedalUnavailable
 from pi_scan.input import InputController
+from pi_scan.pages import PageReader
 from pi_scan.simulator import create_simulator
 from pi_scan.storage import LinuxRemovableStorage
-from pi_scan.touch import Gesture, TapDetector, TouchscreenReader
+from pi_scan.touch import TapDetector, TouchscreenReader, TwoFingers
 from pi_scan.ui.display_profiles import AUTOMATIC as DISPLAY_AUTOMATIC
 from pi_scan.ui.display_profiles import PROFILES as DISPLAY_PROFILES
 from pi_scan.ui.display_profiles import (
@@ -36,14 +38,13 @@ from pi_scan.ui.input_profiles import (
     apply_input_profile,
     select_profile,
 )
-from pi_scan.viewmodel import ScannerViewModel, UiEventBridge, UiScreen
+from pi_scan.viewmodel import PageGeometry, ScannerViewModel, UiEventBridge, UiScreen
 
 CAMERA_ERRORS = {"show": True, "hide": False}
 PEDAL = {"on": True, "off": False}
 
-# An unscaled window is cut this many times wider and higher than its place, so that there
-# is more of the page beside it when it is moved.
-DETAIL_MARGIN = 3
+# A zoom button that is held goes on after the first delay, with the second one in between.
+ZOOM_DELAYS = (0.4, 0.1)
 
 
 class KivyUnavailableError(RuntimeError):
@@ -121,14 +122,14 @@ def create_app(
 
         from kivy.app import App
         from kivy.clock import Clock
+        from kivy.core.image import Image as CoreImage
         from kivy.core.window import Window
+        from kivy.graphics import Color, Rectangle
+        from kivy.graphics.texture import Texture
         from kivy.metrics import dp
         from kivy.uix.boxlayout import BoxLayout
         from kivy.uix.button import Button
-        from kivy.uix.image import Image
         from kivy.uix.label import Label
-        from kivy.uix.relativelayout import RelativeLayout
-        from kivy.uix.scatterlayout import ScatterLayout
         from kivy.uix.screenmanager import Screen, ScreenManager
         from kivy.uix.stencilview import StencilView
     except ModuleNotFoundError as error:
@@ -157,22 +158,75 @@ def create_app(
     view_model = ScannerViewModel(runner, bridge, show_program_output=show_program_output)
     input_controller = InputController()
 
-    class PagePane(BoxLayout, StencilView):
+    class PagePane(StencilView):
         """The place of a page. It passes touches on, and shows nothing outside itself."""
 
-        def __init__(self, scanner, picture):
+        def __init__(self, scanner):
             super().__init__()
             self.scanner = scanner
-            self.picture = picture
+            self.shown = None
+            self.levels = []
+            self.arriving = []
+            self.drawn = []
+            self.level = None
+
+        def show(self, picture):
+            """Show another picture, as soon as it changes."""
+            if picture == self.shown:
+                return
+            self.shown = picture
+            self.levels, self.arriving, self.level = [], [], None
+            if picture is not None:
+                # The file cannot be read when the scan disk is out by now.
+                with suppress(Exception):
+                    texture = CoreImage(picture.path, nocache=True).texture
+                    width = texture.width if picture.page_size is None else picture.page_size[0]
+                    self.levels = [(texture.width / width, [((0.0, 0.0, 1.0, 1.0), texture)])]
+            self._draw(None)
+
+        def add(self, tile):
+            """Take a tile of the photograph. A level is used when all of its tiles are here."""
+            if self.shown is None or tile.number != self.shown.number:
+                return
+            texture = Texture.create(size=tile.size, colorfmt="rgb")
+            texture.blit_buffer(tile.pixels, colorfmt="rgb", bufferfmt="ubyte")
+            texture.flip_vertical()
+            self.arriving.append((tile.box, texture))
+            if len(self.arriving) == tile.count:
+                self.levels.append((tile.resolution, self.arriving))
+                self.arriving = []
+
+        def place(self, viewport):
+            """Put the page where the viewport has it, in the pixels that suit its size."""
+            if not self.levels:
+                return
+            texture = self.levels[0][1][0][1]
+            geometry = PageGeometry(self.shown.page_size or texture.size, tuple(self.size))
+            viewport = viewport.within(geometry)
+            shown = geometry.fit * viewport.scale
+            enough = [level for level in self.levels if level[0] >= shown * 0.999]
+            level = enough[0] if enough else self.levels[-1]
+            if level is not self.level:
+                self._draw(level)
+            left, bottom = viewport.corner(geometry)
+            width, height = geometry.shown(viewport.scale)
+            left, bottom = round(self.x + left), round(self.y + bottom)
+            for (box, _), rectangle in zip(level[1], self.drawn, strict=True):
+                rectangle.pos = (left + box[0] * width, bottom + (1.0 - box[3]) * height)
+                rectangle.size = ((box[2] - box[0]) * width, (box[3] - box[1]) * height)
+
+        def _draw(self, level):
+            self.level = level
+            self.canvas.clear()
+            self.drawn = []
+            if level is not None:
+                with self.canvas:
+                    Color(1, 1, 1, 1)
+                    self.drawn = [Rectangle(texture=texture) for _, texture in level[1]]
 
         def spot(self, x, y):
-            """Where a point of the window lies on the whole page, from -1.0 to 1.0."""
-            scale = view_model.state.viewport.scale
-            half = [max(size * scale / 2, 1) for size in self.picture.norm_image_size]
-            return (
-                min(max((x - self.center_x) / half[0], -1.0), 1.0),
-                min(max((y - self.center_y) / half[1], -1.0), 1.0),
-            )
+            """A point of the window, in pixels from the middle of this place."""
+            return x - self.center_x, y - self.center_y
 
         def on_touch_down(self, touch):
             other_button = "button" in touch.profile and touch.button != "left"
@@ -215,10 +269,11 @@ def create_app(
             self.setting_labels = {}
             self.test_buttons = {}
             self.pages = {}
-            self.shown_pictures = {}
-            self.preview_places = {}
-            self.detail_key = None
+            self.zoom_buttons = []
+            self.zooming = None
+            self.page_reader = PageReader()
             self.page_touch = None
+            self.two_fingers = TwoFingers()
             self.taps = TapDetector(movement=dp(12), distance=dp(40))
             self.manager = ScreenManager()
             self.manager.add_widget(self._make_screen(UiScreen.START, "Starting Pi Scan...", ()))
@@ -297,9 +352,7 @@ def create_app(
             Clock.schedule_interval(self.refresh, 0.05)
             Clock.schedule_once(lambda _delay: self.run_command(ApplicationCommand.INITIALIZE), 0)
             if profile.name == TOUCH.name:
-                self.touchscreen = TouchscreenReader(
-                    lambda gesture: Clock.schedule_once(lambda _delay: self.two_fingers(gesture))
-                )
+                self.touchscreen = TouchscreenReader(Clock.create_trigger(self.follow_fingers))
                 self.touchscreen.start()
             if hardware and enable_gpio:
                 try:
@@ -374,18 +427,43 @@ def create_app(
             row = BoxLayout(orientation="horizontal", spacing=8)
             self.pages[screen] = []
             for side in ("even", "odd"):
-                scatter, picture = self._preview_pane(ScatterLayout, Image)
-                self.pages[screen].append((scatter, picture))
-                area = RelativeLayout()
-                area.add_widget(scatter)
-                pane = PagePane(self, picture)
-                pane.add_widget(area)
+                pane = PagePane(self)
+                self.pages[screen].append((side, pane))
                 page = BoxLayout(orientation="vertical", spacing=8)
                 page.add_widget(pane)
                 if controls is not None:
                     page.add_widget(controls(side))
                 row.add_widget(page)
+            row.add_widget(self._zoom_column())
             return row
+
+        def _zoom_column(self):
+            """The buttons beside the pages, with the keys that do the same as their names."""
+            column = BoxLayout(orientation="vertical", spacing=8, size_hint_x=None, width=dp(48))
+            for name, action in (
+                ("+", lambda: view_model.zoom_preview(1.25)),
+                ("-", lambda: view_model.zoom_preview(0.8)),
+                ("0", view_model.reset_preview),
+            ):
+                button = Button(text=name)
+                button.bind(state=partial(self._hold_zoom, action))
+                self.zoom_buttons.append(button)
+                column.add_widget(button)
+            return column
+
+        def _hold_zoom(self, action, _button, state):
+            if self.zooming is not None:
+                self.zooming.cancel()
+                self.zooming = None
+            if state == "down":
+                self._repeat_zoom(action, ZOOM_DELAYS[0])
+
+        def _repeat_zoom(self, action, delay):
+            action()
+            self._place_pages()
+            self.zooming = Clock.schedule_once(
+                lambda _delay: self._repeat_zoom(action, ZOOM_DELAYS[1]), delay
+            )
 
         def _camera_row(self, side):
             """The settings of one camera and its test shot."""
@@ -418,25 +496,6 @@ def create_app(
             for label, command in actions:
                 row.add_widget(self._button(label, command))
             return row
-
-        @staticmethod
-        def _picture_place(image_type):
-            # Kivy draws an image without a picture as a white area.
-            return image_type(
-                allow_stretch=True,
-                keep_ratio=True,
-                nocache=True,
-                opacity=0,
-                pos_hint={"center_x": 0.5, "center_y": 0.5},
-            )
-
-        def _preview_pane(self, scatter_type, image_type):
-            # The view model scales and moves both previews together. A scatter that follows
-            # a touch by itself would leave the other one behind.
-            scatter = scatter_type(do_rotation=False, do_scale=False, do_translation=False)
-            image = self._picture_place(image_type)
-            scatter.add_widget(image)
-            return scatter, image
 
         def _button(self, label, command):
             button = Button(text=label)
@@ -477,18 +536,7 @@ def create_app(
             error_text = f"\nError: {state.error}" if state.error else ""
             warning_text = f"\nWarning: {state.warning}" if state.warning else ""
             self.status.text = f"{state.status}\n{camera_text}{page_text}{warning_text}{error_text}"
-            self._request_detail(state)
-            for screen, places in self.pages.items():
-                view = state.page_view(screen)
-                for (scatter, widget), picture in zip(places, (view.even, view.odd), strict=True):
-                    widget.allow_stretch = not view.unscaled
-                    margin = DETAIL_MARGIN if view.unscaled else 1
-                    widget.size_hint = (margin, margin)
-                    self._show_picture(widget, picture)
-                    shift = (0, 0)
-                    if view.unscaled and picture is not None:
-                        shift = state.detail_shift(picture, tuple(scatter.parent.size))
-                    self._place_preview(scatter, view.scale, shift)
+            self._show_pages(state)
             controls = {
                 ApplicationCommand.INITIALIZE: state.can_initialize,
                 ApplicationCommand.TURN_OFF_CAMERAS: state.can_turn_off_cameras,
@@ -510,72 +558,70 @@ def create_app(
             for (side, setting), label in self.setting_labels.items():
                 label.text = setting_text(setting, getattr(state, f"{side}_{setting}"))
                 label.disabled = state.adjustable_camera(side) is None
+            for button in self.zoom_buttons:
+                button.disabled = not state.has_pictures
             for choice, button in self.step_buttons.items():
                 button.disabled = state.setting_after(*choice) is None
             for side, button in self.test_buttons.items():
                 button.disabled = state.busy or state.adjustable_camera(side) is None
 
-        def _place_preview(self, scatter, scale, shift):
-            pane = scatter.parent
-            # The pane is smaller while the message above it takes another line.
-            wanted = (scale, shift, tuple(pane.size), tuple(scatter.size))
-            if self.preview_places.get(scatter) == wanted:
-                return
-            self.preview_places[scatter] = wanted
-            scatter.scale = scale
-            scatter.center = (pane.width * 0.5 + shift[0], pane.height * 0.5 + shift[1])
+        def _show_pages(self, state):
+            for screen, pages in self.pages.items():
+                for (side, pane), picture in zip(pages, state.pictures(screen), strict=True):
+                    pane.show(picture)
+                    enlarged = state.enlarged and screen is state.screen
+                    if enlarged and picture is not None and picture.photograph is not None:
+                        self.page_reader.request(side, picture.number, Path(picture.photograph))
+            # Few at a time, so that the screen keeps following the fingers.
+            for _ in range(2):
+                tile = self.page_reader.take()
+                if tile is not None:
+                    for pages in self.pages.values():
+                        dict(pages)[tile.side].add(tile)
+            self._place_pages()
+
+        def _place_pages(self):
+            pages = self.pages.get(view_model.state.screen)
+            if pages:
+                view_model.place = tuple(pages[0][1].size)
+                for _side, pane in pages:
+                    pane.place(view_model.state.viewport)
 
         def press_page(self, pane, touch):
             """A finger or the mouse button goes down on a page."""
             self.page_touch = (pane, tuple(touch.pos))
+            self.pinched = False
             self.taps.press(*touch.pos, touch.time_start)
 
-        def drag_page(self, pane, touch):
-            if self.touchscreen is not None and self.touchscreen.fingers > 1:
-                return
-            view_model.drag_preview(touch.dx, touch.dy, tuple(pane.size))
-            self.refresh(0)
+        def drag_page(self, _pane, touch):
+            # What is left of two fingers does not move the page: it would jump.
+            if not self.pinched and view_model.state.enlarged:
+                view_model.move_preview(touch.dx, touch.dy)
+                self._place_pages()
 
         def release_page(self, pane, touch):
             double = self.taps.release(*touch.pos, touch.time_end)
             self.page_touch = None
             if double and view_model.state.enlarged:
                 view_model.reset_preview()
-            elif double and view_model.state.has_pictures:
-                view_model.enlarge_preview(*pane.spot(*touch.pos))
-            self.refresh(0)
+            elif double:
+                view_model.enlarge_preview(pane.spot(*touch.pos))
+            self._place_pages()
 
-        def two_fingers(self, gesture):
-            """Two fingers spread or pinch. The first of them is also a touch of the window."""
-            state = view_model.state
-            if self.page_touch is None or not state.has_pictures:
+        def follow_fingers(self, _delay):
+            """The fingers on the touchscreen moved."""
+            if self.touchscreen is None or self.page_touch is None:
                 return
-            pane, place = self.page_touch
-            if gesture is Gesture.SPREAD and not state.enlarged:
-                view_model.enlarge_preview(*pane.spot(*place))
-            elif gesture is Gesture.PINCH and state.enlarged:
-                view_model.reset_preview()
-            self.refresh(0)
-
-        def _request_detail(self, state):
-            if not state.enlarged:
-                self.detail_key = None
-                return
-            scatter, _picture = self.pages[state.screen][0]
-            place = (
-                round(scatter.width * DETAIL_MARGIN),
-                round(scatter.height * DETAIL_MARGIN),
-            )
-            window = (round(state.viewport.offset_x, 2), round(state.viewport.offset_y, 2), place)
-            key = (state.pictures(state.screen), window)
-            # While a finger moves the pages there is no need for more than the margin.
-            if key == self.detail_key or state.busy or self.page_touch is not None:
-                return
-            try:
-                view_model.request_detail(*window)
-            except (CommandInProgress, RuntimeError):
-                return
-            self.detail_key = key
+            pane, pressed = self.page_touch
+            fingers = self.touchscreen.fingers
+            movement = self.two_fingers.follow(fingers, pressed, tuple(Window.size))
+            if len(fingers) > 1:
+                self.pinched = True
+                self.taps.cancel()
+            if movement is not None and view_model.state.has_pictures:
+                view_model.zoom_preview(movement.factor, pane.spot(*movement.spot))
+                view_model.move_preview(*movement.shift)
+                self._place_pages()
 
         def on_key_down(self, _window, keycode, _scancode, codepoint, _modifiers):
             handled = input_controller.press_key(keycode, codepoint, view_model)
@@ -586,23 +632,12 @@ def create_app(
         def on_key_up(self, _window, keycode, _scancode):
             input_controller.release_key(keycode)
 
-        def _show_picture(self, widget, picture):
-            if self.shown_pictures.get(widget) == picture:
-                return
-            self.shown_pictures[widget] = picture
-            # Kivy loads a file when the name changes, and the name can be the same.
-            widget.source = ""
-            widget.opacity = 0
-            if picture is not None:
-                widget.source = picture.path
-                # The file cannot be read when the scan disk is out by now.
-                widget.opacity = 0 if widget.texture is None else 1
-
         def on_stop(self):
             if self.pedal is not None:
                 self.pedal.close()
             if self.touchscreen is not None:
                 self.touchscreen.close()
+            self.page_reader.close()
             if hardware_application is not None:
                 hardware_application.cancel_startup()
             runner.shutdown(wait=True)

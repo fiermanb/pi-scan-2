@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.3.1
+
+- Gave the enlarged pages every size between the whole page and twice the original pixels. In
+  2.3.0 there was one size only.
+- Restored the buttons `+`, `-` and `0` beside the pages. `+` and `-` go on while they are held.
+- Loaded each photograph once instead of cutting a window for every movement. The other buttons
+  are no longer disabled meanwhile, and the logs have no line for each movement.
+
 ## 2.3.0
 
 - Restored the touch controls of the pictures, for test shots and for captured pages: spread two

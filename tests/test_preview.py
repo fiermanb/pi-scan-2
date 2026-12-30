@@ -52,56 +52,30 @@ class PreviewGeneratorTests(TestCase):
             with self.assertRaisesRegex(PreviewError, "keep the test photograph"):
                 generator.generate_test(source, side="odd")
 
-    def test_test_shots_are_inspected_in_the_pixels_of_their_photographs(self) -> None:
-        def colours(window) -> tuple[str, str]:
-            with Image.open(window.path) as opened:
-                self.assertEqual(opened.size, (window.width, window.height))
-                upper, lower = (
-                    opened.getpixel((window.width // 2, y)) for y in (4, window.height - 5)
-                )
-            return tuple(
-                "white" if min(pixel) > 200 else "red" if pixel[0] > 200 else "blue"
-                for pixel in (upper, lower)
-            )
-
+    def test_a_picture_names_its_photograph_and_the_size_of_its_page(self) -> None:
         with TemporaryDirectory() as directory:
             root = Path(directory)
-            generator = PreviewGenerator(root / "previews", maximum_size=(300, 300))
-            shots = {}
-            # Two upright pages of 200 x 400 pixels with a white upper half, photographed by
-            # cameras that lie on their sides in opposite directions.
-            for side, colour, lying in (
-                ("even", "red", Image.Transpose.ROTATE_270),
-                ("odd", "blue", Image.Transpose.ROTATE_90),
-            ):
-                page = Image.new("RGB", (200, 400), color=colour)
-                page.paste("white", (0, 0, 200, 200))
-                source = root / f"{side}.jpg"
-                page.transpose(lying).save(source, quality=95)
+            generator = PreviewGenerator(root / "previews", maximum_size=(30, 30))
+            capture = capture_result(root, size=(400, 200))
+            pair = generator.generate(capture)
+            self.assertEqual(pair.even.photograph, capture.even_files[0])
+            self.assertEqual(pair.odd.photograph, capture.odd_files[0])
+            self.assertEqual((pair.even.page_size, pair.odd.page_size), ((200, 400),) * 2)
+
+            shots, colours = {}, {"even": (200, 0, 0), "odd": (0, 0, 200)}
+            for side, colour in colours.items():
+                source = root / f"{side}-test.jpg"
+                Image.new("RGB", (400, 200), color=colour).save(source)
                 shots[side] = generator.generate_test(source, side=side)
-
-            both = generator.generate_test_detail(shots, 0.0, 0.0, (60, 80))
-            self.assertEqual((both.even.width, both.even.height), (60, 80))
-            self.assertEqual((both.even.page, both.odd.page), (0, 1))
-            self.assertEqual(colours(both.even), ("white", "red"))
-            self.assertEqual(colours(both.odd), ("white", "blue"))
-            lower = generator.generate_test_detail(shots, 0.0, -1.0, (60, 80))
-            self.assertEqual(colours(lower.even), ("red", "red"))
-            single = generator.generate_test_detail(["odd"], 0.0, 0.0, (60, 80))
-            self.assertIsNone(single.even)
-            self.assertEqual(colours(single.odd), ("white", "blue"))
-
-            # The cameras change sides: each photograph is now turned the other way.
             swapped = generator.swap_tests(shots)
-            both = generator.generate_test_detail(swapped, 0.0, 0.0, (60, 80))
-            self.assertEqual(colours(both.even), ("blue", "white"))
-            self.assertEqual(colours(both.odd), ("red", "white"))
-
-            with self.assertRaisesRegex(ValueError, "positive"):
-                generator.generate_test_detail(swapped, 0.0, 0.0, (0, 80))
-            (generator.directory / "test-even-original.jpg").unlink()
-            with self.assertRaises(PreviewError):
-                generator.generate_test_detail(swapped, 0.0, 0.0, (60, 80))
+            for shown, exchanged in ((shots, False), (swapped, True)):
+                for side, preview in shown.items():
+                    with self.subTest(side=side, exchanged=exchanged):
+                        self.assertEqual(preview.page_size, (200, 400))
+                        name = f"test-{side}-original.jpg"
+                        self.assertEqual(preview.photograph, generator.directory / name)
+            with Image.open(swapped["even"].photograph) as opened:
+                self.assertGreater(opened.convert("RGB").getpixel((9, 9))[2], 150)
 
     def test_rejects_unknown_test_preview_side(self) -> None:
         with TemporaryDirectory() as directory, self.assertRaises(ValueError):
@@ -184,58 +158,6 @@ class PreviewGeneratorTests(TestCase):
             self.assertEqual(previews.odd.rotation_degrees, 270)
             self.assertTrue(previews.even.path.exists())
             self.assertTrue(previews.odd.path.exists())
-
-    def test_detail_window_has_the_size_of_its_place_and_is_not_scaled(self) -> None:
-        with TemporaryDirectory() as directory:
-            root = Path(directory)
-            generator = PreviewGenerator(root / "previews", maximum_size=(300, 200))
-            # The camera lies on its side: a page of 200 x 400 upright pixels.
-            capture = capture_result(root, size=(400, 200))
-            detail = generator.generate_detail(capture, 0.0, 0.0, (120, 30))
-            for page in (detail.even, detail.odd):
-                self.assertEqual((page.width, page.height), (120, 30))
-                with Image.open(page.path) as opened:
-                    self.assertEqual(opened.size, (120, 30))
-            # A place larger than the page, or than the limit, gets what there is.
-            detail = generator.generate_detail(capture, 0.0, 0.0, (5000, 5000))
-            self.assertEqual((detail.even.width, detail.even.height), (200, 200))
-
-    def test_detail_window_tells_where_it_lies_on_the_page(self) -> None:
-        with TemporaryDirectory() as directory:
-            root = Path(directory)
-            capture = capture_result(root, size=(400, 200))
-            generator = PreviewGenerator(root / "previews")
-            for asked, centre in (((0.0, 0.5), (0.0, 0.5)), ((1.0, -1.0), (0.5, -0.9))):
-                with self.subTest(asked=asked):
-                    detail = generator.generate_detail(capture, *asked, (100, 40))
-                    for page in (detail.even, detail.odd):
-                        self.assertEqual(page.page_size, (200, 400))
-                        self.assertAlmostEqual(page.centre[0], centre[0])
-                        self.assertAlmostEqual(page.centre[1], centre[1])
-
-    def test_detail_window_shows_the_pixels_of_the_page(self) -> None:
-        with TemporaryDirectory() as directory:
-            root = Path(directory)
-            # Dark and light columns of 8 pixels in the upright page.
-            page = Image.new("L", (160, 320), color=255)
-            for left in range(0, 160, 16):
-                page.paste(0, (left, 0, left + 8, 320))
-            lying = page.transpose(Image.Transpose.ROTATE_270)
-            capture = capture_result(root)
-            lying.save(capture.even_files[0], quality=95)
-            detail = PreviewGenerator(root / "previews").generate_detail(
-                capture, 0.0, 0.0, (64, 32)
-            )
-            with Image.open(detail.even.path) as opened:
-                row = [opened.convert("L").getpixel((x, 16)) for x in range(64)]
-            self.assertEqual([value < 128 for value in row], [(48 + x) % 16 < 8 for x in range(64)])
-
-    def test_detail_window_needs_a_place(self) -> None:
-        with TemporaryDirectory() as directory:
-            root = Path(directory)
-            for size in ((0, 100), (100, -1)):
-                with self.subTest(size=size), self.assertRaisesRegex(ValueError, "positive"):
-                    PreviewGenerator(root).generate_detail(capture_result(root), 0.0, 0.0, size)
 
     def test_rejects_corrupt_capture(self) -> None:
         with TemporaryDirectory() as directory:

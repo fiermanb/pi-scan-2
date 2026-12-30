@@ -3,8 +3,10 @@ from unittest import TestCase
 
 from pi_scan.commands import ApplicationCommand, CommandInProgress
 from pi_scan.input import InputController, key_name
-from pi_scan.viewmodel import Picture, PreviewViewport, ScannerViewState, UiScreen
+from pi_scan.viewmodel import PageGeometry, Picture, PreviewViewport, ScannerViewState, UiScreen
 
+# A page of ten times the size of its place.
+PAGE = PageGeometry((1000, 1000), (100, 100))
 SCANNED = ScannerViewState(
     screen=UiScreen.CAPTURE, even_preview=Picture("0.jpg", 1), odd_preview=Picture("1.jpg", 2)
 )
@@ -25,10 +27,12 @@ class FakeViewModel:
         return True
 
     def zoom_preview(self, factor):
-        self.state = replace(self.state, viewport=self.state.viewport.zoomed(factor))
+        self.state = replace(self.state, viewport=self.state.viewport.zoomed(factor, PAGE))
 
     def pan_preview(self, x, y):
-        self.state = replace(self.state, viewport=self.state.viewport.panned(x, y))
+        self.state = replace(
+            self.state, viewport=self.state.viewport.moved(-x * 100, -y * 100, PAGE)
+        )
 
     def reset_preview(self):
         self.state = replace(self.state, viewport=PreviewViewport())
@@ -131,7 +135,6 @@ class InputControllerTests(TestCase):
 
     def test_pictures_are_enlarged_and_moved_only_where_they_are_shown(self) -> None:
         keys = ("+", "=", "-", "0", "left", "d", "8", "2")
-        moving = ("left", "d", "8", "2")
         for screen in UiScreen:
             for pictures in (
                 {},
@@ -144,7 +147,7 @@ class InputControllerTests(TestCase):
                 )
                 for key in keys:
                     with self.subTest(screen=screen, pictures=pictures, key=key):
-                        start = PreviewViewport(1.25 if key in moving else 0.8, 0.5, 0.5)
+                        start = PreviewViewport(4.0, 0.5, 0.5)
                         view_model = FakeViewModel(
                             ScannerViewState(screen=screen, viewport=start, **pictures)
                         )
@@ -156,7 +159,7 @@ class InputControllerTests(TestCase):
         offered = replace(TESTED, can_apply_update=True)
         for scale, commands, offset in (
             (1.0, [ApplicationCommand.APPLY_UPDATE], 0.0),
-            (1.25, [], -0.1),
+            (4.0, [], -0.125),
         ):
             with self.subTest(scale=scale):
                 view_model = FakeViewModel(replace(offered, viewport=PreviewViewport(scale)))
@@ -165,30 +168,24 @@ class InputControllerTests(TestCase):
                 self.assertAlmostEqual(view_model.state.viewport.offset_y, offset)
         # The other digits of the screen keep their meaning.
         view_model = FakeViewModel(
-            replace(offered, viewport=PreviewViewport(1.25), can_test_cameras=True)
+            replace(offered, viewport=PreviewViewport(4.0), can_test_cameras=True)
         )
         self.assertTrue(InputController().handle_key("3", view_model))
         self.assertEqual(view_model.commands, [ApplicationCommand.TEST_CAMERAS])
 
     def test_a_whole_page_does_not_move(self) -> None:
-        for scale in (0.5, 1.0):
-            view_model = FakeViewModel(replace(SCANNED, viewport=PreviewViewport(scale)))
-            for key in ("left", "right", "w", "s", "8", "2"):
-                with self.subTest(scale=scale, key=key):
-                    self.assertFalse(InputController().handle_key(key, view_model))
-            self.assertEqual(view_model.state.viewport, PreviewViewport(scale))
+        view_model = FakeViewModel(SCANNED)
+        for key in ("left", "right", "w", "s", "8", "2"):
+            with self.subTest(key=key):
+                self.assertFalse(InputController().handle_key(key, view_model))
+        self.assertEqual(view_model.state.viewport, PreviewViewport())
 
-    def test_one_press_leads_back_to_the_whole_page_and_forward_to_the_same_place(self) -> None:
+    def test_the_page_grows_and_shrinks_step_by_step(self) -> None:
         controller = InputController()
         view_model = FakeViewModel(SCANNED)
-        for key in ("+", "+", "+", "left"):
+        for key, scale in (("+", 1.25), ("+", 1.5625), ("-", 1.25), ("-", 1.0), ("-", 1.0)):
             self.assertTrue(controller.handle_key(key, view_model))
-        self.assertTrue(view_model.state.enlarged)
-        self.assertTrue(controller.handle_key("-", view_model))
-        self.assertFalse(view_model.state.enlarged)
-        self.assertEqual(view_model.state.viewport.scale, 1.0)
-        self.assertTrue(controller.handle_key("+", view_model))
-        self.assertEqual(view_model.state.viewport, PreviewViewport(1.25, -0.1, 0.0))
+            self.assertAlmostEqual(view_model.state.viewport.scale, scale)
 
     def test_keyboard_zoom_pan_and_reset_are_bounded(self) -> None:
         controller = InputController()
@@ -196,18 +193,19 @@ class InputControllerTests(TestCase):
         for _ in range(20):
             controller.handle_key("+", view_model)
             controller.handle_key("right", view_model)
-        self.assertEqual(view_model.state.viewport.scale, 1.25)
-        self.assertEqual(view_model.state.viewport.offset_x, 1.0)
+        # Two pixels of the screen for each pixel of the page, and its edge at that of the place.
+        self.assertEqual(view_model.state.viewport.scale, 20.0)
+        self.assertAlmostEqual(view_model.state.viewport.offset_x, 0.95)
         controller.handle_key("0", view_model)
         self.assertEqual(view_model.state.viewport, PreviewViewport())
 
     def test_keyboard_zoom_out_and_all_pan_aliases(self) -> None:
         controller = InputController()
-        view_model = FakeViewModel(replace(SCANNED, viewport=PreviewViewport(scale=1.25)))
+        view_model = FakeViewModel(replace(SCANNED, viewport=PreviewViewport(scale=4.0)))
         for key in ("left", "a", "up", "w", "down", "s", "-", "-"):
             self.assertTrue(controller.handle_key(key, view_model))
-        self.assertAlmostEqual(view_model.state.viewport.scale, 0.8)
-        self.assertAlmostEqual(view_model.state.viewport.offset_x, -0.2)
+        self.assertAlmostEqual(view_model.state.viewport.scale, 2.56)
+        self.assertAlmostEqual(view_model.state.viewport.offset_x, -0.25)
         self.assertAlmostEqual(view_model.state.viewport.offset_y, 0.0)
 
     def test_unknown_busy_and_dispatch_race_keys_are_not_consumed(self) -> None:
@@ -365,7 +363,7 @@ class WindowKeyTests(TestCase):
 
     def test_the_preview_follows_a_held_key(self) -> None:
         controller = InputController()
-        view_model = FakeViewModel(replace(SCANNED, viewport=PreviewViewport(1.25)))
+        view_model = FakeViewModel(replace(SCANNED, viewport=PreviewViewport(4.0)))
         for _ in range(3):
             self.assertTrue(controller.press_key(275, None, view_model))
-        self.assertAlmostEqual(view_model.state.viewport.offset_x, 0.3)
+        self.assertAlmostEqual(view_model.state.viewport.offset_x, 0.375)

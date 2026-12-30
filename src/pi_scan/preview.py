@@ -1,8 +1,8 @@
 """Bounded, rotated preview generation for completed scan pairs."""
 
 import os
-from collections.abc import Collection, Mapping
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import uuid4
@@ -23,32 +23,15 @@ class PreviewImage:
     width: int
     height: int
     rotation_degrees: int
+    # The photograph that the picture was made from, and the size of its upright page.
+    photograph: Path
+    page_size: tuple[int, int]
 
 
 @dataclass(frozen=True, slots=True)
 class PreviewPair:
     even: PreviewImage
     odd: PreviewImage
-
-
-@dataclass(frozen=True, slots=True)
-class DetailImage(PreviewImage):
-    """An unscaled window of a page.
-
-    The centre runs from -1.0 to 1.0 over the page. Near an edge it is not the one that was
-    asked for, because the window stays inside the page.
-    """
-
-    page_size: tuple[int, int]
-    centre: tuple[float, float]
-
-
-@dataclass(frozen=True, slots=True)
-class DetailPair:
-    """The inspected window of each page. A page without a photograph has none."""
-
-    even: DetailImage | None
-    odd: DetailImage | None
 
 
 class PreviewGenerator:
@@ -77,117 +60,13 @@ class PreviewGenerator:
             ),
         )
 
-    def generate_detail(
-        self,
-        capture: CapturePairResult,
-        centre_x: float,
-        centre_y: float,
-        size: tuple[int, int],
-    ) -> DetailPair:
-        """Cut an unscaled window out of each captured page.
-
-        The fitted preview is downsampled, so magnifying it cannot show whether
-        the text is sharp. Pi Scan 1.5 solved that by displaying the capture at
-        native resolution in tiles; this cuts one native-resolution window
-        instead, which stays inside the texture limits of the Pi's GPU.
-
-        `size` is that of the window in pixels. One pixel of the page is one pixel of
-        the screen.
-        """
-        photographs = {"even": _jpeg(capture.even_files), "odd": _jpeg(capture.odd_files)}
-        pages = (capture.even_page, capture.odd_page)
-        return self._generate_details(photographs, pages, centre_x, centre_y, size)
-
-    def generate_test_detail(
-        self,
-        sides: Collection[str],
-        centre_x: float,
-        centre_y: float,
-        size: tuple[int, int],
-    ) -> DetailPair:
-        """Cut the same window out of the test shots of these sides."""
-        photographs = {side: self._test_photograph(side) for side in sides}
-        return self._generate_details(photographs, (0, 1), centre_x, centre_y, size)
-
-    def _generate_details(
-        self,
-        photographs: Mapping[str, Path],
-        pages: tuple[int, int],
-        centre_x: float,
-        centre_y: float,
-        size: tuple[int, int],
-    ) -> DetailPair:
-        if size[0] <= 0 or size[1] <= 0:
-            raise ValueError("detail window must be positive")
-        window = (min(size[0], self.maximum_size[0]), min(size[1], self.maximum_size[1]))
-
-        def cut(
-            side: str, page: int, transpose: Image.Transpose, rotation_degrees: int
-        ) -> DetailImage | None:
-            source = photographs.get(side)
-            if source is None:
-                return None
-            return self._generate_detail_page(
-                source, page, transpose, rotation_degrees, centre_x, centre_y, window, side
-            )
-
-        return DetailPair(
-            even=cut("even", pages[0], Image.Transpose.ROTATE_90, 90),
-            odd=cut("odd", pages[1], Image.Transpose.ROTATE_270, 270),
-        )
-
-    def _generate_detail_page(
-        self,
-        source: Path,
-        page: int,
-        transpose: Image.Transpose,
-        rotation_degrees: int,
-        centre_x: float,
-        centre_y: float,
-        window: tuple[int, int],
-        side: str,
-    ) -> DetailImage:
-        if not -1.0 <= centre_x <= 1.0 or not -1.0 <= centre_y <= 1.0:
-            raise ValueError("detail centre must be within -1.0 and 1.0")
-        self.directory.mkdir(parents=True, exist_ok=True)
-        target = self.directory / f"detail-{side}.jpg"
-        temporary = self.directory / f".{target.name}.tmp-{uuid4().hex}"
-        try:
-            with Image.open(source) as opened:
-                if opened.width * opened.height > self.maximum_source_pixels:
-                    raise PreviewError(
-                        f"image exceeds preview pixel limit: {opened.width}x{opened.height}"
-                    )
-                image = ImageOps.exif_transpose(opened)
-                image.load()
-                image = image.transpose(transpose)
-                page_size = image.size
-                box = _detail_box(page_size, window, centre_x, centre_y)
-                image = image.crop(box)
-                if image.mode != "RGB":
-                    image = image.convert("RGB")
-                image.save(temporary, format="JPEG", quality=92)
-                width, height = image.size
-            os.replace(temporary, target)
-        except PreviewError:
-            raise
-        except (OSError, UnidentifiedImageError, Image.DecompressionBombError) as error:
-            raise PreviewError(f"failed to inspect {source}: {error}") from error
-        finally:
-            temporary.unlink(missing_ok=True)
-        centre = (
-            (box[0] + box[2]) / page_size[0] - 1.0,
-            1.0 - (box[1] + box[3]) / page_size[1],
-        )
-        return DetailImage(page, target, width, height, rotation_degrees, page_size, centre)
-
     def generate_test(
         self,
         source: Path,
         *,
         side: str,
     ) -> PreviewImage:
-        """Make the picture of a test shot, and take the photograph over to cut details from."""
+        """Make the picture of a test shot, and keep the photograph to enlarge it from."""
         if side == "even":
             transpose, degrees, page = Image.Transpose.ROTATE_90, 90, 0
         elif side == "odd":
@@ -205,7 +84,7 @@ class PreviewGenerator:
             os.replace(source, self._test_photograph(side))
         except OSError as error:
             raise PreviewError(f"failed to keep the test photograph {source}: {error}") from error
-        return preview
+        return replace(preview, photograph=self._test_photograph(side))
 
     def _test_photograph(self, side: str) -> Path:
         """The place of the photograph of a test shot, as the camera delivered it."""
@@ -234,12 +113,17 @@ class PreviewGenerator:
                     other = "odd" if side == "even" else "even"
                     picture, photograph = files[side]
                     photograph.replace(self._test_photograph(other))
-                    swapped[other] = self._generate_page(
+                    turned = self._generate_page(
                         picture,
                         1 - preview.page,
                         Image.Transpose.ROTATE_180,
                         (preview.rotation_degrees + 180) % 360,
                         target_name=f"test-{other}.jpg",
+                    )
+                    swapped[other] = replace(
+                        turned,
+                        photograph=self._test_photograph(other),
+                        page_size=preview.page_size,
                     )
         except OSError as error:
             raise PreviewError(f"failed to swap the test previews: {error}") from error
@@ -265,6 +149,7 @@ class PreviewGenerator:
                 image = ImageOps.exif_transpose(opened)
                 image.load()
                 image = image.transpose(transpose)
+                page_size = image.size
                 image.thumbnail(self.maximum_size, Image.Resampling.LANCZOS)
                 if image.mode != "RGB":
                     image = image.convert("RGB")
@@ -277,26 +162,7 @@ class PreviewGenerator:
             raise PreviewError(f"failed to generate preview for {source}: {error}") from error
         finally:
             temporary.unlink(missing_ok=True)
-        return PreviewImage(page, target, width, height, rotation_degrees)
-
-
-def _detail_box(
-    size: tuple[int, int],
-    window: tuple[int, int],
-    centre_x: float,
-    centre_y: float,
-) -> tuple[int, int, int, int]:
-    """Place an unscaled window over the image, clamped inside its bounds."""
-    width, height = size
-    crop_width = min(window[0], width)
-    crop_height = min(window[1], height)
-    # Viewport offsets run -1.0 to 1.0 with the origin at the centre of the page,
-    # and the vertical axis points up, as it does in the preview widget.
-    centre_pixel_x = (centre_x + 1.0) / 2.0 * width
-    centre_pixel_y = (1.0 - centre_y) / 2.0 * height
-    left = int(round(min(max(centre_pixel_x - crop_width / 2, 0), width - crop_width)))
-    upper = int(round(min(max(centre_pixel_y - crop_height / 2, 0), height - crop_height)))
-    return left, upper, left + crop_width, upper + crop_height
+        return PreviewImage(page, target, width, height, rotation_degrees, source, page_size)
 
 
 def _jpeg(files: tuple[Path, ...]) -> Path:

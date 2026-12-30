@@ -26,7 +26,6 @@ from pi_scan.domain.session import (
     SessionState,
 )
 from pi_scan.events import EventKind
-from pi_scan.preview import PreviewError
 
 
 def device(identifier: str, index: int) -> ChdkDevice:
@@ -519,34 +518,28 @@ class ApplicationTests(TestCase):
             application.prepare()
             self.assertFalse(application.session.can_keep_focus)
 
-    def test_test_shots_can_be_inspected_until_the_cameras_are_prepared(self) -> None:
+    def test_the_pictures_are_reported_with_their_photographs(self) -> None:
         with TemporaryDirectory() as directory:
             application, events = self.make_test_shot_application(directory)
-            with self.assertRaisesRegex(RuntimeError, "no picture"):
-                application.inspect_detail(0.0, 0.0, (10, 16))
-            application.test_capture("one")
-            even_first = application.session.cameras.even.identity.identifier == "one"
-            tested, empty = ("even", "odd") if even_first else ("odd", "even")
-            application.inspect_detail(0.25, 0.0, (10, 16))
-            ready = events[-1]
-            self.assertEqual(ready.kind, EventKind.DETAIL_READY)
-            self.assertEqual(ready.details[f"{tested}_detail_size"], [10, 16])
-            self.assertEqual(ready.details["centre"], [0.25, 0.0])
-            self.assertEqual(ready.details[f"{tested}_detail_page_size"], [20, 40])
-            # Eight pixels remain on the left of the window, and two on the right.
-            self.assertAlmostEqual(ready.details[f"{tested}_detail_centre"][0], 0.3)
-            self.assertNotIn(f"{empty}_detail", ready.details)
             application.test_cameras()
-            application.inspect_detail(0.0, 0.0, (10, 16))
-            self.assertIn("even_detail", events[-1].details)
-            self.assertIn("odd_detail", events[-1].details)
-            Path(application.preview_generator.directory / "test-odd-original.jpg").unlink()
-            with self.assertRaises(PreviewError):
-                application.inspect_detail(0.0, 0.0, (10, 16))
-            self.assertEqual(events[-1].message, "Inspect detail failed")
+            shots = [item for item in events if item.kind is EventKind.TEST_CAPTURE_SUCCEEDED]
+            self.assertEqual(len(shots), 2)
+            for shot in shots:
+                self.assertEqual(shot.details["page_size"], [20, 40])
+                self.assertTrue(Path(str(shot.details["photograph"])).is_file())
+            application.swap_cameras()
+            swapped = events[-2] if events[-1].kind is EventKind.STATE_CHANGED else events[-1]
             application.prepare()
-            with self.assertRaisesRegex(RuntimeError, "no picture"):
-                application.inspect_detail(0.0, 0.0, (10, 16))
+            application.focus()
+            application.capture()
+            captured = next(
+                item for item in reversed(events) if item.kind is EventKind.CAPTURE_SUCCEEDED
+            )
+            for event in (swapped, captured):
+                for side in ("even", "odd"):
+                    with self.subTest(kind=event.kind, side=side):
+                        self.assertEqual(event.details[f"{side}_page_size"], [20, 40])
+                        self.assertTrue(Path(str(event.details[f"{side}_photograph"])).is_file())
 
     def test_settings_that_do_not_change_are_not_saved_again(self) -> None:
         with TemporaryDirectory() as directory:

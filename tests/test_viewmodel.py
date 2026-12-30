@@ -7,10 +7,9 @@ from unittest import TestCase
 from pi_scan.commands import ApplicationCommand, ApplicationCommandRunner
 from pi_scan.domain.configuration import LEGACY_SHUTTER_SEQUENCE, LEGACY_ZOOM_SEQUENCE
 from pi_scan.domain.session import SessionOperationError
-from pi_scan.events import ApplicationEvent, EventKind
+from pi_scan.events import ApplicationEvent, EventKind, JsonValue
 from pi_scan.simulator import create_simulator
 from pi_scan.viewmodel import (
-    PageView,
     Picture,
     PreviewViewport,
     ScannerViewModel,
@@ -50,9 +49,6 @@ class RecordingApplication:
 
     def test_capture(self, identifier):
         self.calls.append(f"test {identifier}")
-
-    def inspect_detail(self, centre_x, centre_y, size):
-        self.calls.append("inspect")
 
 
 class CameraSettingTests(TestCase):
@@ -125,10 +121,6 @@ class CameraSettingTests(TestCase):
         self.application.calls.clear()
         self.view_model.dispatch(ApplicationCommand.PREPARE).result(timeout=2)
         self.assertEqual(self.application.calls, [*settings, "prepare"])
-        self.settled()
-        self.application.calls.clear()
-        self.view_model.request_detail(0.0, 0.0, (10, 10)).result(timeout=2)
-        self.assertEqual(self.application.calls, ["inspect"])
         self.settled()
         self.application.calls.clear()
         self.view_model.state = replace(self.READY, can_prepare=False, can_focus=True)
@@ -425,41 +417,6 @@ class ScannerViewModelTests(TestCase):
                     # The file has its former name, and the UI has to load it again.
                     self.assertNotEqual(picture, getattr(before, name))
 
-    def test_new_test_shots_replace_the_inspected_window_and_keep_its_place(self) -> None:
-        state = ScannerViewState(
-            screen=UiScreen.PREPARATION,
-            even_test_preview=Picture("test-even.jpg", 1),
-            even_detail=Picture("detail-even.jpg", 2),
-            viewport=PreviewViewport(1.25, 0.2, -0.1),
-        )
-        self.assertEqual(
-            state.page_view(UiScreen.PREPARATION), PageView(state.even_detail, None, unscaled=True)
-        )
-        for event in (
-            ApplicationEvent(
-                EventKind.TEST_CAPTURE_SUCCEEDED, "test", {"side": "odd", "preview": "test-odd.jpg"}
-            ),
-            ApplicationEvent(
-                EventKind.CAMERAS_ASSIGNED, "swapped", {"odd_test_preview": "test-odd.jpg"}
-            ),
-        ):
-            with self.subTest(kind=event.kind), TemporaryDirectory() as directory:
-                bridge = UiEventBridge()
-                runner = ApplicationCommandRunner(create_simulator(Path(directory)))
-                view_model = ScannerViewModel(runner, bridge)
-                view_model.state = state
-                try:
-                    bridge(event)
-                    after = view_model.poll()
-                finally:
-                    runner.shutdown()
-                self.assertEqual(after.viewport, state.viewport)
-                self.assertTrue(after.enlarged)
-                self.assertEqual(
-                    after.page_view(UiScreen.PREPARATION),
-                    PageView(after.even_test_preview, after.odd_test_preview),
-                )
-
     def test_the_first_pages_are_not_enlarged_like_the_test_shots(self) -> None:
         with TemporaryDirectory() as directory:
             bridge = UiEventBridge()
@@ -467,26 +424,22 @@ class ScannerViewModelTests(TestCase):
             view_model = ScannerViewModel(runner, bridge)
             try:
                 bridge(ApplicationEvent(EventKind.STATE_CHANGED, "new", {"state": "new"}))
-                shot = {"side": "even", "preview": "test-even.jpg"}
+                shot = {"side": "even", "preview": "test-even.jpg", "page_size": [3000, 4000]}
                 bridge(ApplicationEvent(EventKind.TEST_CAPTURE_SUCCEEDED, "test", shot))
-                bridge(ApplicationEvent(EventKind.DETAIL_READY, "detail", {"even_detail": "e.jpg"}))
                 view_model.poll()
                 view_model.zoom_preview(1.25)
-                view_model.pan_preview(0.1, 0.0)
                 bridge(ApplicationEvent(EventKind.STATE_CHANGED, "still new", {"state": "new"}))
                 state = view_model.poll()
-                self.assertEqual(state.viewport, PreviewViewport(1.25, 0.1, 0.0))
-                self.assertTrue(state.page_view(UiScreen.PREPARATION).unscaled)
+                self.assertEqual(state.viewport, PreviewViewport(1.25))
 
                 bridge(
                     ApplicationEvent(EventKind.STATE_CHANGED, "ready", {"state": "ready_to_focus"})
                 )
                 state = view_model.poll()
                 self.assertEqual(state.viewport, PreviewViewport())
-                self.assertIsNone(state.even_detail)
 
                 bridge(ApplicationEvent(EventKind.STATE_CHANGED, "ready", {"state": "ready"}))
-                pair = {"even_page": 0, "odd_page": 1, "even_preview": "0.jpg", "odd_preview": "1"}
+                pair = {"even_page": 0, "even_preview": "0.jpg", "even_page_size": [3000, 4000]}
                 bridge(ApplicationEvent(EventKind.CAPTURE_SUCCEEDED, "captured", pair))
                 view_model.poll()
                 view_model.zoom_preview(1.25)
@@ -500,125 +453,62 @@ class ScannerViewModelTests(TestCase):
     def test_a_screen_shows_its_own_pictures(self) -> None:
         tests = (Picture("test-even.jpg", 1), Picture("test-odd.jpg", 2))
         pages = (Picture("0.jpg", 3), Picture("1.jpg", 4))
-        details = (Picture("detail-even.jpg", 5), Picture("detail-odd.jpg", 6))
-        fitted = ScannerViewState(
+        state = ScannerViewState(
             even_test_preview=tests[0],
             odd_test_preview=tests[1],
             even_preview=pages[0],
             odd_preview=pages[1],
-            viewport=PreviewViewport(0.8, 0.1, 0.0),
+            viewport=PreviewViewport(2.0),
         )
-        enlarged = replace(fitted, viewport=PreviewViewport(1.25, 0.1, 0.0))
-        inspected = replace(enlarged, even_detail=details[0], odd_detail=details[1])
-        for screen, other, own, others in (
-            (UiScreen.PREPARATION, UiScreen.CAPTURE, tests, pages),
-            (UiScreen.CAPTURE, UiScreen.PREPARATION, pages, tests),
-        ):
+        own = {UiScreen.PREPARATION: tests, UiScreen.CAPTURE: pages}
+        for screen in UiScreen:
             with self.subTest(screen=screen):
-                state = replace(fitted, screen=screen)
-                self.assertTrue(state.has_pictures)
-                self.assertFalse(state.enlarged)
-                # A whole page stands in its place, also after an enlarged one was moved.
-                self.assertEqual(state.page_view(screen), PageView(*own, scale=0.8))
-                state = replace(enlarged, screen=screen)
-                self.assertTrue(state.enlarged)
-                # Until the windows are there, the whole pages stay in their places.
-                self.assertEqual(state.page_view(screen), PageView(*own))
-                state = replace(inspected, screen=screen)
-                self.assertEqual(state.page_view(screen), PageView(*details, unscaled=True))
-                self.assertEqual(state.page_view(other), PageView(*others))
-        for screen in set(UiScreen) - {UiScreen.PREPARATION, UiScreen.CAPTURE}:
-            with self.subTest(screen=screen):
-                state = replace(inspected, screen=screen)
-                self.assertFalse(state.has_pictures)
-                self.assertFalse(state.enlarged)
-                self.assertEqual(state.page_view(screen), PageView(None, None, scale=1.25))
+                shown = replace(state, screen=screen)
+                self.assertEqual(shown.pictures(screen), own.get(screen, (None, None)))
+                self.assertEqual(shown.has_pictures, screen in own)
+                self.assertEqual(shown.enlarged, screen in own)
+                self.assertFalse(replace(shown, viewport=PreviewViewport()).enlarged)
 
-    def test_a_reset_shows_the_whole_pages_and_forgets_the_place(self) -> None:
-        runner = ApplicationCommandRunner(RecordingApplication())
-        self.addCleanup(runner.shutdown)
-        view_model = ScannerViewModel(runner, UiEventBridge())
-        page = Picture("0.jpg", 1)
-        view_model.state = ScannerViewState(
-            screen=UiScreen.CAPTURE,
-            even_preview=page,
-            even_detail=Picture("detail.jpg", 2),
-            odd_detail=Picture("detail.jpg", 3),
-            viewport=PreviewViewport(1.25, 0.3, -0.2),
-        )
-        state = view_model.reset_preview()
-        self.assertEqual(state.viewport, PreviewViewport())
-        self.assertEqual((state.even_detail, state.odd_detail), (None, None))
-        self.assertEqual(state.page_view(UiScreen.CAPTURE), PageView(page, None))
-
-    def inspected(self, **details) -> ScannerViewModel:
-        """A view model that shows a window of 300 by 300 pixels in a place of 100 by 100."""
+    def with_page(self, page_size: JsonValue = None) -> ScannerViewModel:
+        """A view model with a page of 1000 by 2000 pixels in a place of 100 by 100."""
         runner = ApplicationCommandRunner(RecordingApplication())
         self.addCleanup(runner.shutdown)
         bridge = UiEventBridge()
         view_model = ScannerViewModel(runner, bridge)
-        view_model.state = ScannerViewState(
-            screen=UiScreen.CAPTURE,
-            even_preview=Picture("0.jpg", 1),
-            viewport=PreviewViewport(1.25),
-        )
-        window = {
-            "even_detail": "detail.jpg",
-            "even_detail_page_size": [1000, 2000],
-            "even_detail_centre": [0.0, 0.0],
+        view_model.place = (100, 100)
+        view_model.state = ScannerViewState(scanner_state="ready")
+        details: dict[str, JsonValue] = {
+            "even_preview": "0.jpg",
+            "even_photograph": "/images/0000.jpg",
+            "even_page_size": page_size or [1000, 2000],
         }
-        bridge(ApplicationEvent(EventKind.DETAIL_READY, "detail", window | details))
+        bridge(ApplicationEvent(EventKind.CAPTURE_SUCCEEDED, "captured", details))
         view_model.poll()
         return view_model
 
-    def test_an_enlarged_page_follows_the_finger(self) -> None:
-        view_model = self.inspected()
-        place = (100, 100)
-        view_model.drag_preview(50, -20, place)
-        state = view_model.drag_preview(10, 0, place)
-        self.assertAlmostEqual(state.viewport.offset_x, -0.12)
+    def test_a_page_is_enlarged_and_moved_until_it_is_reset(self) -> None:
+        view_model = self.with_page()
+        picture = view_model.state.even_preview
+        self.assertEqual(
+            (picture.page_size, picture.photograph), ((1000, 2000), "/images/0000.jpg")
+        )
+        # The page takes 50 by 100 pixels when it fits, and 20 times as many here.
+        self.assertEqual(view_model.enlarge_preview((10, 0)).viewport.scale, 20.0)
+        self.assertAlmostEqual(view_model.state.viewport.offset_x, 0.38)
+        state = view_model.move_preview(50, -20)
+        self.assertAlmostEqual(state.viewport.offset_x, 0.28)
         self.assertAlmostEqual(state.viewport.offset_y, 0.02)
-        self.assertEqual(state.detail_shift(state.even_detail, place), (60, -20))
-        # A window that was cut elsewhere stands where its part of the page belongs.
-        moved = replace(state.even_detail, centre=(-0.12, 0.02))
-        self.assertEqual(state.detail_shift(moved, place), (0, 0))
+        state = view_model.pan_preview(0.5, 0.0)
+        self.assertAlmostEqual(state.viewport.offset_x, 0.38)
+        self.assertEqual(view_model.zoom_preview(9.0).viewport.scale, 40.0)
+        self.assertEqual(view_model.reset_preview().viewport, PreviewViewport())
 
-    def test_a_finger_does_not_push_the_page_out_of_its_place(self) -> None:
-        view_model, place = self.inspected(), (100, 100)
-        # The edge of the page is the edge of the place, and the way back begins at once.
-        for delta, offset in ((-5000, 0.9), (10, 0.88), (5000, -0.9)):
-            state = view_model.drag_preview(delta, 0, place)
-            self.assertAlmostEqual(state.viewport.offset_x, offset)
-        # The keys can go further than the edge. The picture does not.
-        state = view_model.pan_preview(-1.0, 0.0)
-        self.assertEqual(state.detail_shift(state.even_detail, place), (450, 0))
-        # A page that is smaller than its place stays in the middle.
-        self.assertEqual(state.detail_shift(state.even_detail, (1500, 2500)), (0, 0))
-
-    def test_there_is_nothing_to_drag_before_the_window_is_there(self) -> None:
-        view_model = self.inspected(even_detail_page_size=None)
-        state = view_model.state
-        self.assertEqual(state.detail_shift(state.even_detail, (100, 100)), (0, 0))
-        self.assertIs(view_model.drag_preview(10, 10, (100, 100)), state)
-        view_model = self.inspected()
-        view_model.reset_preview()
-        state = view_model.state
-        self.assertIs(view_model.drag_preview(10, 10, (100, 100)), state)
-
-    def test_a_spot_can_be_enlarged(self) -> None:
-        view_model = self.inspected()
-        state = view_model.enlarge_preview(0.4, -0.6)
-        self.assertTrue(state.enlarged)
-        self.assertEqual(state.viewport, PreviewViewport(1.25, 0.4, -0.6))
-        # The former window shows another part of the page.
-        self.assertIsNone(state.even_detail)
-
-    def test_a_window_with_wrong_numbers_is_shown_without_them(self) -> None:
-        for value in (None, [1], ["a", 2], 5):
-            with self.subTest(value=value):
-                state = self.inspected(even_detail_page_size=value).state
-                self.assertEqual(state.even_detail.path, "detail.jpg")
-                self.assertIsNone(state.even_detail.page_size)
+    def test_a_page_of_unknown_size_is_not_enlarged(self) -> None:
+        for page_size in ([1], ["a", 2], [0, 5], "large"):
+            with self.subTest(page_size=page_size):
+                view_model = self.with_page(page_size)
+                self.assertEqual(view_model.state.even_preview.path, "0.jpg")
+                self.assertEqual(view_model.zoom_preview(2.0).viewport, PreviewViewport())
 
     def test_a_picture_of_the_same_name_is_a_new_picture(self) -> None:
         test_shot = ApplicationEvent(
@@ -627,13 +517,9 @@ class ScannerViewModelTests(TestCase):
         pair = {"even_page": 2, "odd_page": 3, "even_preview": "2.jpg", "odd_preview": "3.jpg"}
         captured = ApplicationEvent(EventKind.CAPTURE_SUCCEEDED, "captured", pair)
         rescanned = ApplicationEvent(EventKind.CAPTURE_SUCCEEDED, "rescanned", pair)
-        detail = ApplicationEvent(
-            EventKind.DETAIL_READY, "detail", {"even_detail": "even.jpg", "odd_detail": "odd.jpg"}
-        )
         for events, fields in (
             ((test_shot, test_shot), ("even_test_preview",)),
             ((captured, rescanned), ("even_preview", "odd_preview")),
-            ((detail, detail), ("even_detail", "odd_detail")),
         ):
             earlier, later = self.states_after(*events)
             for name in fields:
@@ -693,7 +579,7 @@ class ScannerViewModelTests(TestCase):
                 self.assertTrue(state.can_finish)
                 view_model.zoom_preview(1.25)
                 view_model.pan_preview(0.25, -0.25)
-                self.assertEqual(view_model.state.viewport, PreviewViewport(1.25, 0.25, -0.25))
+                self.assertTrue(view_model.state.enlarged)
                 view_model.dispatch(ApplicationCommand.FINISH).result(timeout=2)
                 state = view_model.poll()
                 self.assertEqual(state.screen, UiScreen.COMPLETE)
@@ -745,9 +631,6 @@ class ScannerViewModelTests(TestCase):
                 EventKind.CAPTURE_SUCCEEDED,
                 "captured",
                 {"even_page": 4, "odd_page": 5, "even_preview": "4.jpg", "odd_preview": "5.jpg"},
-            ),
-            ApplicationEvent(
-                EventKind.DETAIL_READY, "detail", {"even_detail": "e.jpg", "odd_detail": "o.jpg"}
             ),
         )
 

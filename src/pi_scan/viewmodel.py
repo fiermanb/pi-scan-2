@@ -1,5 +1,6 @@
 """Thread-safe event bridge and framework-neutral scanner presentation state."""
 
+from collections.abc import Callable
 from concurrent.futures import Future
 from dataclasses import dataclass, replace
 from enum import StrEnum
@@ -52,31 +53,78 @@ class UiScreen(StrEnum):
 
 
 @dataclass(frozen=True, slots=True)
+class PageGeometry:
+    """The size of a page in the pixels of its photograph, and of its place on the screen."""
+
+    page: tuple[int, int]
+    place: tuple[float, float]
+
+    @property
+    def fit(self) -> float:
+        """How many pixels of the screen one pixel of the page takes when the page fits."""
+        return min(self.place[0] / self.page[0], self.place[1] / self.page[1])
+
+    @property
+    def original_scale(self) -> float:
+        """The scale at which one pixel of the page is one pixel of the screen."""
+        return max(1.0 / self.fit, 1.0)
+
+    @property
+    def largest_scale(self) -> float:
+        return 2.0 * self.original_scale
+
+    def shown(self, scale: float) -> tuple[float, float]:
+        """The size of the page on the screen."""
+        return self.page[0] * self.fit * scale, self.page[1] * self.fit * scale
+
+
+@dataclass(frozen=True, slots=True)
 class PreviewViewport:
     scale: float = 1.0
     offset_x: float = 0.0
     offset_y: float = 0.0
 
-    def zoomed(self, factor: float) -> "PreviewViewport":
+    def zoomed(
+        self, factor: float, geometry: PageGeometry, spot: tuple[float, float] = (0.0, 0.0)
+    ) -> "PreviewViewport":
+        """Enlarge or reduce the page. What lies at the spot stays there.
+
+        The spot is given in pixels from the middle of the place.
+        """
         if factor <= 0:
             raise ValueError("zoom factor must be positive")
-        # An enlarged picture shows the original pixels, so there is one size above 1.0.
-        return replace(self, scale=min(max(self.scale * factor, 0.5), 1.25))
+        scale = min(max(self.scale * factor, 1.0), geometry.largest_scale)
+        before, after = geometry.shown(self.scale), geometry.shown(scale)
+        return PreviewViewport(
+            scale,
+            self.offset_x + 2 * spot[0] * (1 / before[0] - 1 / after[0]),
+            self.offset_y + 2 * spot[1] * (1 / before[1] - 1 / after[1]),
+        ).within(geometry)
 
-    def panned(self, delta_x: float, delta_y: float) -> "PreviewViewport":
+    def moved(self, x: float, y: float, geometry: PageGeometry) -> "PreviewViewport":
+        """Move the page by a number of pixels, to the right and up."""
+        width, height = geometry.shown(self.scale)
         return replace(
-            self,
-            offset_x=min(max(self.offset_x + delta_x, -1.0), 1.0),
-            offset_y=min(max(self.offset_y + delta_y, -1.0), 1.0),
-        )
+            self, offset_x=self.offset_x - 2 * x / width, offset_y=self.offset_y - 2 * y / height
+        ).within(geometry)
 
-    def within(self, page: tuple[int, int], place: tuple[float, float]) -> "PreviewViewport":
-        """The viewport of which a place on the screen shows nothing outside the page."""
-        reach_x, reach_y = (max(1.0 - place[axis] / page[axis], 0.0) for axis in (0, 1))
+    def within(self, geometry: PageGeometry) -> "PreviewViewport":
+        """The nearest viewport that shows nothing beside the page where the page can be."""
+        width, height = geometry.shown(self.scale)
+        reach_x = max(1.0 - geometry.place[0] / width, 0.0)
+        reach_y = max(1.0 - geometry.place[1] / height, 0.0)
         return replace(
             self,
             offset_x=min(max(self.offset_x, -reach_x), reach_x),
             offset_y=min(max(self.offset_y, -reach_y), reach_y),
+        )
+
+    def corner(self, geometry: PageGeometry) -> tuple[float, float]:
+        """Where the lower left corner of the page lies, from that of its place."""
+        width, height = geometry.shown(self.scale)
+        return (
+            (geometry.place[0] - width * (1.0 + self.offset_x)) / 2,
+            (geometry.place[1] - height * (1.0 + self.offset_y)) / 2,
         )
 
 
@@ -89,23 +137,9 @@ class Picture:
 
     path: str
     number: int
-    # Of an unscaled window: the size of its page, and where on the page its centre lies.
+    # Without the size of its page, a picture cannot be enlarged.
     page_size: tuple[int, int] | None = None
-    centre: tuple[float, float] = (0.0, 0.0)
-
-
-@dataclass(frozen=True, slots=True)
-class PageView:
-    """What a screen shows of both pages.
-
-    Unscaled pictures are windows of original pixels. Other pictures fit into their place,
-    which they fill at a scale of 1.0.
-    """
-
-    even: Picture | None
-    odd: Picture | None
-    scale: float = 1.0
-    unscaled: bool = False
+    photograph: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -129,8 +163,6 @@ class ScannerViewState:
     last_odd_page: int | None = None
     even_preview: Picture | None = None
     odd_preview: Picture | None = None
-    even_detail: Picture | None = None
-    odd_detail: Picture | None = None
     viewport: PreviewViewport = PreviewViewport()
     error: str | None = None
     warning: str | None = None
@@ -181,31 +213,6 @@ class ScannerViewState:
     def enlarged(self) -> bool:
         return self.viewport.scale > 1.0 and self.has_pictures
 
-    def detail_shift(self, detail: Picture, place: tuple[float, float]) -> tuple[int, int]:
-        """How far a window stands from the middle of its place, in pixels.
-
-        It follows the viewport at once, while a new window is still being cut.
-        """
-        if detail.page_size is None:
-            return 0, 0
-        viewport = self.viewport.within(detail.page_size, place)
-        return (
-            round((detail.centre[0] - viewport.offset_x) * detail.page_size[0] / 2),
-            round((detail.centre[1] - viewport.offset_y) * detail.page_size[1] / 2),
-        )
-
-    def page_view(self, screen: UiScreen) -> PageView:
-        fitted = self.pictures(screen)
-        if screen is not self.screen:
-            return PageView(*fitted)
-        if not self.enlarged:
-            return PageView(*fitted, self.viewport.scale)
-        # Past 1:1 the fitted preview cannot answer whether the page is sharp, so the
-        # unscaled window replaces it. Panning moves the window, and not the picture.
-        if self.even_detail is None and self.odd_detail is None:
-            return PageView(*fitted)
-        return PageView(self.even_detail, self.odd_detail, unscaled=True)
-
 
 _FOCUS = "focus"
 _CAMERA_COMPONENTS = frozenset({"chdk", "gphoto2", _FOCUS})
@@ -227,6 +234,8 @@ class ScannerViewModel:
         self.state = ScannerViewState()
         self._warnings: dict[str | None, str] = {}
         self._picture_count = 0
+        # The size of the place of each page on the screen, which the UI sets.
+        self.place: tuple[float, float] = (400.0, 300.0)
 
     def dispatch(self, command: ApplicationCommand) -> Future[Any]:
         save = partial(self._save_settings, self.state)
@@ -277,46 +286,38 @@ class ScannerViewModel:
             )
         )
 
-    def request_detail(
-        self, centre_x: float, centre_y: float, size: tuple[int, int]
-    ) -> Future[Any]:
-        """Ask for unscaled windows of the pictures, of the size of their place on the screen."""
-        return self._started(
-            self.runner.submit_action(
-                "inspect_detail",
-                lambda: self.runner.application.inspect_detail(centre_x, centre_y, size),
-            )
-        )
-
-    def zoom_preview(self, factor: float) -> ScannerViewState:
-        self.state = replace(self.state, viewport=self.state.viewport.zoomed(factor))
+    def _changed(
+        self, change: Callable[[PreviewViewport, PageGeometry], PreviewViewport]
+    ) -> ScannerViewState:
+        """Change the viewport of both pages, when there is a page that can be enlarged."""
+        for picture in self.state.pictures(self.state.screen):
+            if picture is not None and picture.page_size is not None:
+                geometry = PageGeometry(picture.page_size, self.place)
+                viewport = change(self.state.viewport, geometry)
+                self.state = replace(self.state, viewport=viewport)
+                break
         return self.state
+
+    def zoom_preview(
+        self, factor: float, spot: tuple[float, float] = (0.0, 0.0)
+    ) -> ScannerViewState:
+        return self._changed(lambda viewport, geometry: viewport.zoomed(factor, geometry, spot))
 
     def pan_preview(self, delta_x: float, delta_y: float) -> ScannerViewState:
-        self.state = replace(self.state, viewport=self.state.viewport.panned(delta_x, delta_y))
-        return self.state
+        """Look further to the right and up, by a part of the place of the page."""
+        return self.move_preview(-delta_x * self.place[0], -delta_y * self.place[1])
 
-    def enlarge_preview(self, x: float, y: float) -> ScannerViewState:
-        """Show the original pixels around a spot, given from -1.0 to 1.0 over the page."""
-        self.state = replace(
-            self.state,
-            viewport=PreviewViewport().zoomed(1.25).panned(x, y),
-            even_detail=None,
-            odd_detail=None,
+    def move_preview(self, x: float, y: float) -> ScannerViewState:
+        """Move the pages by a number of pixels, as a finger does."""
+        return self._changed(lambda viewport, geometry: viewport.moved(x, y, geometry))
+
+    def enlarge_preview(self, spot: tuple[float, float]) -> ScannerViewState:
+        """Show the original pixels at a spot."""
+        return self._changed(
+            lambda viewport, geometry: viewport.zoomed(
+                geometry.original_scale / viewport.scale, geometry, spot
+            )
         )
-        return self.state
-
-    def drag_preview(
-        self, delta_x: float, delta_y: float, place: tuple[float, float]
-    ) -> ScannerViewState:
-        """Move the enlarged pages by a number of pixels, as a finger does."""
-        detail = self.state.even_detail or self.state.odd_detail
-        if self.state.enlarged and detail is not None and detail.page_size is not None:
-            width, height = detail.page_size
-            viewport = self.state.viewport.within(detail.page_size, place)
-            viewport = viewport.panned(-2 * delta_x / width, -2 * delta_y / height)
-            self.state = replace(self.state, viewport=viewport.within(detail.page_size, place))
-        return self.state
 
     def close(self) -> ScannerViewState:
         """Ask the UI to end the program."""
@@ -327,8 +328,6 @@ class ScannerViewModel:
         self.state = replace(
             self.state,
             viewport=PreviewViewport(),
-            even_detail=None,
-            odd_detail=None,
         )
         return self.state
 
@@ -381,10 +380,8 @@ class ScannerViewModel:
                 odd_zoom=_optional_string(event.details.get("odd_zoom")) or "5",
                 even_shutter=_optional_string(event.details.get("even_shutter")) or "1/15",
                 odd_shutter=_optional_string(event.details.get("odd_shutter")) or "1/15",
-                even_test_preview=self._picture(event.details.get("even_test_preview")),
-                odd_test_preview=self._picture(event.details.get("odd_test_preview")),
-                even_detail=None,
-                odd_detail=None,
+                even_test_preview=self._picture(event, "even_test_preview", "even_"),
+                odd_test_preview=self._picture(event, "odd_test_preview", "odd_"),
                 next_even_page=_optional_int(
                     event.details.get("next_even_page"), state.next_even_page
                 ),
@@ -403,8 +400,8 @@ class ScannerViewModel:
             state = replace(state, **changes)
         elif event.kind is EventKind.TEST_CAPTURE_SUCCEEDED:
             side = _optional_string(event.details.get("side"))
-            preview = self._picture(event.details.get("preview"))
-            state = replace(state, even_detail=None, odd_detail=None)
+            preview = self._picture(event, "preview")
+            state = replace(state)
             if side == "even":
                 state = replace(state, status=event.message, even_test_preview=preview)
             elif side == "odd":
@@ -435,19 +432,15 @@ class ScannerViewModel:
             state = _with_controls(state)
             if shown is UiScreen.PREPARATION and state.screen is not shown:
                 # What was enlarged are the test shots. The first pages are shown whole.
-                state = replace(
-                    state, viewport=PreviewViewport(), even_detail=None, odd_detail=None
-                )
+                state = replace(state, viewport=PreviewViewport())
         elif event.kind is EventKind.CAPTURE_SUCCEEDED:
             state = replace(
                 state,
                 status=event.message,
                 last_even_page=_optional_int(event.details.get("even_page"), 0),
                 last_odd_page=_optional_int(event.details.get("odd_page"), 1),
-                even_preview=self._picture(event.details.get("even_preview")),
-                odd_preview=self._picture(event.details.get("odd_preview")),
-                even_detail=None,
-                odd_detail=None,
+                even_preview=self._picture(event, "even_preview", "even_"),
+                odd_preview=self._picture(event, "odd_preview", "odd_"),
             )
             state = _with_controls(state)
         elif event.kind is EventKind.UPDATE_AVAILABLE:
@@ -459,12 +452,6 @@ class ScannerViewModel:
         elif event.kind is EventKind.UPDATE_APPLIED:
             # Only a new start runs the installed version.
             state = replace(state, status=event.message, update_version=None, closing=True)
-        elif event.kind is EventKind.DETAIL_READY:
-            state = replace(
-                state,
-                even_detail=self._detail(event, "even"),
-                odd_detail=self._detail(event, "odd"),
-            )
         elif event.kind is EventKind.OPERATION_FAILED:
             error = _optional_string(event.details.get("error")) or event.message
             output = _optional_string(event.details.get("program_output"))
@@ -482,20 +469,18 @@ class ScannerViewModel:
             self._warnings[component] = message
         return next(reversed(self._warnings.values()), None)
 
-    def _picture(self, value: JsonValue) -> Picture | None:
-        path = _optional_string(value)
+    def _picture(self, event: ApplicationEvent, name: str, prefix: str = "") -> Picture | None:
+        """The picture of this name in an event, with the photograph behind it."""
+        path = _optional_string(event.details.get(name))
         if path is None:
             return None
         self._picture_count += 1
-        return Picture(path, self._picture_count)
-
-    def _detail(self, event: ApplicationEvent, side: str) -> Picture | None:
-        picture = self._picture(event.details.get(f"{side}_detail"))
-        page_size = _numbers(event.details.get(f"{side}_detail_page_size"))
-        centre = _numbers(event.details.get(f"{side}_detail_centre"))
-        if picture is None or page_size is None or centre is None:
-            return picture
-        return replace(picture, page_size=(int(page_size[0]), int(page_size[1])), centre=centre)
+        return Picture(
+            path,
+            self._picture_count,
+            _size(event.details.get(f"{prefix}page_size")),
+            _optional_string(event.details.get(f"{prefix}photograph")),
+        )
 
 
 def _without_the_book(state: ScannerViewState) -> ScannerViewState:
@@ -509,13 +494,13 @@ def _without_the_book(state: ScannerViewState) -> ScannerViewState:
     )
 
 
-def _numbers(value: JsonValue) -> tuple[float, float] | None:
+def _size(value: JsonValue) -> tuple[int, int] | None:
     if not isinstance(value, list) or len(value) != 2:
         return None
-    first, second = value
-    if not isinstance(first, int | float) or not isinstance(second, int | float):
+    width, height = value
+    if not isinstance(width, int) or not isinstance(height, int) or min(width, height) <= 0:
         return None
-    return first, second
+    return width, height
 
 
 def _focus_warning(sides: JsonValue) -> str | None:

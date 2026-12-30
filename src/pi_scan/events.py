@@ -52,7 +52,6 @@ class EventKind(StrEnum):
     OPERATION_STARTED = "operation_started"
     STATE_CHANGED = "state_changed"
     CAPTURE_SUCCEEDED = "capture_succeeded"
-    DETAIL_READY = "detail_ready"
     UPDATE_AVAILABLE = "update_available"
     UPDATE_APPLIED = "update_applied"
     OPERATION_FAILED = "operation_failed"

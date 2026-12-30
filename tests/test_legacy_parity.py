@@ -18,10 +18,18 @@ from pi_scan.commands import ApplicationCommand
 from pi_scan.diagnostics import TextEventLog
 from pi_scan.events import ApplicationEvent, EventKind
 from pi_scan.input import InputController
-from pi_scan.preview import _detail_box
 from pi_scan.storage.removable import _parse_volume
 from pi_scan.update import UpdateError, UpdatePackage, apply_update, find_update
-from pi_scan.viewmodel import Picture, PreviewViewport, ScannerViewState, UiScreen
+from pi_scan.viewmodel import (
+    PageGeometry,
+    Picture,
+    PreviewViewport,
+    ScannerViewState,
+    UiScreen,
+)
+
+# A page of ten times the size of its place.
+PAGE = PageGeometry((1000, 1000), (100, 100))
 
 
 class TransportSpy:
@@ -156,10 +164,11 @@ class KeypadTests(TestCase):
             self.commands.append(command)
 
         def zoom_preview(self, factor):
-            self.state = replace(self.state, viewport=self.state.viewport.zoomed(factor))
+            self.state = replace(self.state, viewport=self.state.viewport.zoomed(factor, PAGE))
 
         def pan_preview(self, x, y):
-            self.state = replace(self.state, viewport=self.state.viewport.panned(x, y))
+            viewport = self.state.viewport.moved(-x * 100, -y * 100, PAGE)
+            self.state = replace(self.state, viewport=viewport)
 
         def reset_preview(self):
             self.state = replace(self.state, viewport=PreviewViewport())
@@ -245,14 +254,14 @@ class KeypadTests(TestCase):
             ScannerViewState(
                 screen=UiScreen.CAPTURE,
                 even_preview=Picture("0.jpg", 1),
-                viewport=PreviewViewport(1.25),
+                viewport=PreviewViewport(4.0),
             )
         )
         controller = InputController()
         self.assertTrue(controller.handle_key("8", view_model))
         self.assertTrue(controller.handle_key("4", view_model))
-        self.assertAlmostEqual(view_model.state.viewport.offset_y, 0.1)
-        self.assertAlmostEqual(view_model.state.viewport.offset_x, -0.1)
+        self.assertAlmostEqual(view_model.state.viewport.offset_y, 0.125)
+        self.assertAlmostEqual(view_model.state.viewport.offset_x, -0.125)
 
     def test_a_claimed_digit_beats_panning(self) -> None:
         self.assertEqual(
@@ -263,22 +272,6 @@ class KeypadTests(TestCase):
     def test_digits_respect_the_enabled_state(self) -> None:
         self.assertEqual(self.dispatched("1", screen=UiScreen.PREPARATION), [])
         self.assertEqual(self.dispatched("3", screen=UiScreen.CAPTURE), [])
-
-
-class DetailWindowTests(TestCase):
-    """B2: 1.5 inspected focus on native pixels, not on a downsampled preview."""
-
-    def test_window_is_centred_on_the_viewport(self) -> None:
-        self.assertEqual(_detail_box((4000, 3000), (1600, 1200), 0.0, 0.0), (1200, 900, 2800, 2100))
-
-    def test_window_is_clamped_inside_the_page(self) -> None:
-        self.assertEqual(_detail_box((4000, 3000), (1600, 1200), -1.0, 1.0), (0, 0, 1600, 1200))
-        self.assertEqual(
-            _detail_box((4000, 3000), (1600, 1200), 1.0, -1.0), (2400, 1800, 4000, 3000)
-        )
-
-    def test_small_pages_are_not_padded(self) -> None:
-        self.assertEqual(_detail_box((800, 600), (1600, 1200), 0.0, 0.0), (0, 0, 800, 600))
 
 
 class ErrorLogTests(TestCase):
@@ -483,51 +476,6 @@ class ApplicationSignalTests(TestCase):
                 application.turn_off_cameras()
 
 
-class DetailInspectionTests(TestCase):
-    """B2 end to end: the inspected window carries native pixels, not a thumbnail."""
-
-    def test_inspecting_a_capture_returns_an_unscaled_window(self) -> None:
-        import io
-        import tempfile
-
-        from PIL import Image
-
-        from pi_scan.application import PiScanApplication
-        from pi_scan.cameras.chdk.transport import ChdkPtpTransport
-        from pi_scan.cameras.fake import SimulatedCamera
-        from pi_scan.domain.configuration import ScannerConfiguration
-
-        buffer = io.BytesIO()
-        Image.new("RGB", (3000, 2000), "white").save(buffer, format="JPEG")
-        page = buffer.getvalue()
-
-        with tempfile.TemporaryDirectory() as directory:
-            cameras = [
-                SimulatedCamera("odd-serial", files={".jpg": page}),
-                SimulatedCamera("even-serial", files={".jpg": page}),
-            ]
-            events: list[ApplicationEvent] = []
-            application = PiScanApplication(
-                ChdkPtpTransport(),
-                Path(directory),
-                ScannerConfiguration({}),
-                event_sink=events.append,
-                session_camera_discovery=lambda configuration: cameras,
-            )
-            application.initialize()
-            application.prepare()
-            application.focus()
-            application.capture()
-            detail = application.inspect_detail(0.0, 0.0, (620, 130))
-
-            self.assertEqual((detail.even.width, detail.even.height), (620, 130))
-            self.assertTrue(detail.even.path.is_file())
-            self.assertTrue(detail.odd.path.is_file())
-
-        kinds = [event.kind for event in events]
-        self.assertIn(EventKind.DETAIL_READY, kinds)
-
-
 class UpdateFailureTests(TestCase):
     def test_an_unreadable_version_is_rejected(self) -> None:
         with self.assertRaisesRegex(UpdateError, "unreadable application version"):
@@ -611,22 +559,6 @@ class ViewStateTests(TestCase):
             assigned, ApplicationEvent(EventKind.STATE_CHANGED, "state", {"state": "complete"})
         )
         self.assertTrue(complete.can_turn_off_cameras)
-
-    def test_a_new_capture_replaces_any_detail_window(self) -> None:
-        state = self.apply(
-            ApplicationEvent(
-                EventKind.DETAIL_READY,
-                "detail",
-                {"even_detail": "even.jpg", "odd_detail": "odd.jpg"},
-            ),
-            ApplicationEvent(
-                EventKind.CAPTURE_SUCCEEDED,
-                "captured",
-                {"even_page": 2, "odd_page": 3},
-            ),
-        )
-        self.assertIsNone(state.even_detail)
-        self.assertIsNone(state.odd_detail)
 
 
 class FailureScreenTests(TestCase):

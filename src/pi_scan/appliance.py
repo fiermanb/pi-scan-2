@@ -403,9 +403,6 @@ class HardwareApplication:
     def test_cameras(self):
         return self._with_storage("test_capture").test_cameras()
 
-    def inspect_detail(self, centre_x: float, centre_y: float, size: tuple[int, int]):
-        return self._with_storage("inspect_detail").inspect_detail(centre_x, centre_y, size)
-
     def save_debug_logs(self):
         return self._with_storage("debug_log").save_debug_logs()
 

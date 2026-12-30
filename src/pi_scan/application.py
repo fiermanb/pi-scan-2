@@ -33,7 +33,7 @@ from pi_scan.domain.session import (
     failures_of,
 )
 from pi_scan.events import ApplicationEvent, EventKind, JsonValue, program_output
-from pi_scan.preview import DetailPair, PreviewError, PreviewGenerator, PreviewImage
+from pi_scan.preview import PreviewError, PreviewGenerator, PreviewImage
 
 type EventSink = Callable[[ApplicationEvent], None]
 type DeviceDiscovery = Callable[[ChdkPtpTransport], Sequence[ChdkDevice]]
@@ -51,6 +51,14 @@ def _ignore_event(event: ApplicationEvent) -> None:
 def _in_words(operation: str) -> str:
     """The name of an operation in a message for the operator."""
     return operation.replace("_", " ").capitalize()
+
+
+def _photograph(prefix: str, preview: PreviewImage) -> dict[str, JsonValue]:
+    """What the screen needs to enlarge a picture."""
+    return {
+        f"{prefix}photograph": str(preview.photograph),
+        f"{prefix}page_size": [*preview.page_size],
+    }
 
 
 def _chdk_cameras(pair: CameraPair) -> dict[CameraSide, ChdkCamera]:
@@ -429,7 +437,8 @@ class PiScanApplication:
                         "preview": str(preview.path),
                         "width": preview.width,
                         "height": preview.height,
-                    },
+                    }
+                    | _photograph("", preview),
                 )
         if failures:
             # With one camera the operator knows which one failed.
@@ -457,35 +466,6 @@ class PiScanApplication:
             if jpeg is None:
                 raise RuntimeError("test capture produced no JPEG")
             return self.preview_generator.generate_test(jpeg, side=side.value)
-
-    def inspect_detail(self, centre_x: float, centre_y: float, size: tuple[int, int]) -> DetailPair:
-        """Produce an unscaled window of the last pair, or of the test shots before it.
-
-        It shows whether a page is sharp.
-        """
-        session = self._require_session()
-        capture = session.last_capture
-        try:
-            if capture is not None:
-                detail = self.preview_generator.generate_detail(capture, centre_x, centre_y, size)
-            elif session.state.value == "new" and self._test_previews:
-                detail = self.preview_generator.generate_test_detail(
-                    self._test_previews, centre_x, centre_y, size
-                )
-            else:
-                raise RuntimeError("there is no picture to inspect")
-        except PreviewError as error:
-            self._emit_failure("inspect_detail", error)
-            raise
-        details: dict[str, JsonValue] = {"centre": [centre_x, centre_y]}
-        for side, window in (("even", detail.even), ("odd", detail.odd)):
-            if window is not None:
-                details[f"{side}_detail"] = str(window.path)
-                details[f"{side}_detail_size"] = [window.width, window.height]
-                details[f"{side}_detail_page_size"] = list(window.page_size)
-                details[f"{side}_detail_centre"] = list(window.centre)
-        self._emit(EventKind.DETAIL_READY, "Full-resolution detail ready", details)
-        return detail
 
     def save_debug_logs(self) -> tuple[Path, ...]:
         session = self._require_session()
@@ -577,6 +557,11 @@ class PiScanApplication:
                     f"{side}_test_preview": str(preview.path)
                     for side, preview in self._test_previews.items()
                 },
+                **{
+                    name: value
+                    for side, preview in self._test_previews.items()
+                    for name, value in _photograph(f"{side}_", preview).items()
+                },
                 "even_camera": pair.even.identity.identifier,
                 "odd_camera": pair.odd.identity.identifier,
                 "even_backend": pair.even.identity.backend,
@@ -647,14 +632,14 @@ class PiScanApplication:
         except PreviewError as error:
             self._emit_failure("preview", error)
         else:
-            details.update(
-                {
-                    "even_preview": str(previews.even.path),
-                    "odd_preview": str(previews.odd.path),
-                    "even_preview_size": [previews.even.width, previews.even.height],
-                    "odd_preview_size": [previews.odd.width, previews.odd.height],
-                }
-            )
+            details |= _photograph("even_", previews.even)
+            details |= _photograph("odd_", previews.odd)
+            details |= {
+                "even_preview": str(previews.even.path),
+                "odd_preview": str(previews.odd.path),
+                "even_preview_size": [previews.even.width, previews.even.height],
+                "odd_preview_size": [previews.odd.width, previews.odd.height],
+            }
         self._emit(
             EventKind.CAPTURE_SUCCEEDED,
             "Page pair rescanned" if rescan else "Page pair captured",
