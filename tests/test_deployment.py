@@ -185,9 +185,8 @@ def test_installation_guide_states_the_preconditions_the_installer_enforces():
 def test_installation_guide_does_not_promise_untested_hardware():
     guide = (ROOT / "INSTALL.md").read_text(encoding="utf-8")
     assert "Wayland" in guide
-    assert "untested" in guide
     assert "Raspberry Pi 5" in guide
-    assert "Physical qualification" in guide
+    assert "A foot pedal on GPIO and other hardware are untested." in " ".join(guide.split())
 
 
 def test_installation_guide_ships_with_the_source_distribution():
