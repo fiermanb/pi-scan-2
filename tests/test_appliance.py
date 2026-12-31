@@ -798,6 +798,7 @@ def test_operator_goes_from_one_book_to_the_next_with_the_keypad(tmp_path):
         assert finished.can_turn_off_cameras
         press("2")
         reached(UiScreen.COMPLETE)
+        socket.take_out()
         press("1")
         waiting = reached(UiScreen.STORAGE, busy=True)
         assert waiting.even_camera is None
