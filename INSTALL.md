@@ -6,12 +6,10 @@ come from Pi Scan 1.5, see `MIGRATION.md`.
 
 The steps for the Raspberry Pi were run from beginning to end on the Raspberry
 Pi OS release of 24 December 2026, in an emulated Raspberry Pi with simulated
-cameras. On a Raspberry Pi 5 with two Canon IXUS 160 cameras, only the start, the
-search for the cameras, focusing and single photographs have been tried.
-Physical qualification has not been performed: complete books, GPIO and other
-hardware are untested. Keep the 1.5 appliance available on
-production scanners until it has been qualified. `RELEASE_CHECKLIST.md` records
-that boundary.
+cameras. A complete book has been scanned on a Raspberry Pi 5 with a touchscreen
+and two Canon IXUS 160 cameras. A foot pedal on GPIO and other hardware are
+untested. Keep the 1.5 appliance available on such a scanner until it has been
+qualified with `RELEASE_CHECKLIST.md`.
 
 ## What you need
 

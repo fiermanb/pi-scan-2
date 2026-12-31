@@ -115,9 +115,9 @@ The second command switches off the VNC server, whose start window takes the key
 Pi Scan in that session. The third keeps the screen from going dark there; the blanking setting
 of `raspi-config` itself only reaches the desktop that is running.
 
-An emulated computer does not stand in for the hardware. The graphics of a physical Raspberry
-Pi, the Raspberry Pi 5 included, a real touchscreen and the GPIO pedal are untested, so keep
-the legacy appliance available until they have been qualified.
+An emulated computer does not stand in for the hardware. A Raspberry Pi 5 with a touchscreen has
+been used to scan a complete book. Other models and the GPIO pedal are untested, so keep the legacy
+appliance available for them until they have been qualified.
 
 ## Messages and logs
 

@@ -42,15 +42,16 @@ LF line endings so Linux deployment files remain executable after Windows develo
 
 ## Deferred hardware qualification
 
-Raspberry Pi, GPIO, touchscreen, and physical CHDK or gPhoto2 camera qualification are
+A complete book has been scanned on a Raspberry Pi 5 with a touchscreen and two Canon IXUS 160
+cameras with CHDK. Qualification of GPIO, gPhoto2, other cameras and other Raspberry Pi models is
 intentionally deferred. This is a documented release limitation, not a passed gate. Keep the
-legacy appliance available for production scanners until qualification is performed on the
-intended hardware.
+legacy appliance available for such scanners until qualification is performed on the intended
+hardware.
 
 The steps of `INSTALL.md`, the start from the desktop, UDisks authorization, scanning,
 ejection, and an update from the scan disk were run on Raspberry Pi OS in an emulated
 Raspberry Pi with simulated cameras, under Wayland (`labwc`) and under X11. That does not
-qualify a physical board. Raspberry Pi models, the Raspberry Pi 5 included, must not be
+qualify a physical board. Models other than the Raspberry Pi 5 must not be
 described as supported until they have been run on hardware.
 
 Also run there were a scan disk that is pulled out, one that is exchanged for a copy, and a
