@@ -12,7 +12,12 @@ from pi_scan.cameras.chdk.camera import (
     parse_remote_integer,
     quote_cli_argument,
 )
-from pi_scan.cameras.chdk.errors import ChdkCaptureError, ChdkDiagnosticError
+from pi_scan.cameras.chdk.errors import (
+    ChdkCaptureError,
+    ChdkCommandError,
+    ChdkDiagnosticError,
+    ChdkProcessFailure,
+)
 from pi_scan.cameras.chdk.models import ChdkDevice
 from pi_scan.cameras.chdk.transport import ChdkProcessResult
 from pi_scan.domain.configuration import CameraConfiguration
@@ -37,6 +42,24 @@ class RecordingTransport:
             for suffix in self.create_suffixes:
                 base.with_name(base.name + suffix).write_bytes(b"camera-data")
         return ChdkProcessResult(("chdkptp",), self.stdout, "")
+
+
+class LensTransport(RecordingTransport):
+    """A camera that refuses to extend its lens a number of times."""
+
+    def __init__(self, *, refusals: int = 0, found: bool = True) -> None:
+        super().__init__(stdout="1:return:10")
+        self.refusals = refusals
+        self.found = found
+
+    def run(self, commands, *, connection=None):
+        result = super().run(commands, connection=connection)
+        if commands == ["rec"] and self.refusals:
+            self.refusals -= 1
+            raise ChdkCommandError("refused", ChdkProcessFailure(("rec",), 1, "", ""))
+        if "get_focus_ok" in commands[0]:
+            return ChdkProcessResult((), f"1:return:{int(self.found)}", "")
+        return result
 
 
 def make_device() -> ChdkDevice:
@@ -173,16 +196,16 @@ class ChdkCameraTests(TestCase):
             ChdkCamera(make_device(), RecordingTransport(), white_balance="warm")
 
     def test_the_camera_tells_whether_it_could_focus_and_is_locked_anyway(self) -> None:
-        for answer, found in (("1:return:1", True), ("1:return:0", False)):
-            with self.subTest(answer=answer):
-                camera = ChdkCamera(make_device(), RecordingTransport(stdout=answer))
+        for found in (True, False):
+            with self.subTest(found=found):
+                camera = ChdkCamera(make_device(), LensTransport(found=found))
                 self.assertIs(camera.autofocus_and_lock(), found)
                 self.assertTrue(camera.holds_focus)
 
     def test_autofocus_locks_after_half_press(self) -> None:
         transport = RecordingTransport(stdout="1:return:1")
         ChdkCamera(make_device(), transport).autofocus_and_lock()
-        command = transport.calls[0][0][0]
+        command = transport.calls[-1][0][0]
         self.assertIn("set_aflock(0)", command)
         steps = [
             "press('shoot_half')",
@@ -196,6 +219,35 @@ class ChdkCameraTests(TestCase):
         ]
         places = [command.index(step) for step in steps]
         self.assertEqual(places, sorted(places))
+
+    def test_the_lens_is_retracted_and_extended_before_autofocus(self) -> None:
+        transport = LensTransport()
+        camera = ChdkCamera(make_device(), transport, settings=ChdkCaptureSettings(zoom="6"))
+        camera.autofocus_and_lock()
+        play, wait, extend, query, setup, focus = (commands for commands, _ in transport.calls)
+        self.assertEqual(play, ["play"])
+        self.assertIn("sleep(3000)", wait[0])
+        self.assertIn("while get_zoom()~=0 and waited<8000", wait[0])
+        self.assertEqual(extend, ["rec"])
+        # The lens comes out at its widest zoom, and has to go to the chosen one again.
+        self.assertIn("=return get_zoom_steps()", query)
+        self.assertIn(f"set_zoom({calculate_zoom_step(10, '6')})", setup[0])
+        self.assertIn("press('shoot_half')", focus[0])
+        self.assertEqual(
+            {connection for _, connection in transport.calls}, {make_device().connection}
+        )
+
+    def test_a_lens_that_is_still_moving_is_extended_later(self) -> None:
+        with patch("pi_scan.cameras.chdk.camera.sleep") as sleep:
+            transport = LensTransport(refusals=2)
+            self.assertTrue(ChdkCamera(make_device(), transport).autofocus_and_lock())
+            self.assertEqual(sleep.call_count, 2)
+            transport = LensTransport(refusals=3)
+            camera = ChdkCamera(make_device(), transport)
+            with self.assertRaises(ChdkCommandError):
+                camera.autofocus_and_lock()
+        self.assertFalse(camera.holds_focus)
+        self.assertEqual(transport.calls[-1][0], ["rec"])
 
     def focused_camera(self, transport=None) -> ChdkCamera:
         camera = ChdkCamera(make_device(), transport or RecordingTransport(stdout="1:return:9"))

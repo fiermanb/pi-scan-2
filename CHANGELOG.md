@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.3.8
+
+- Before it focuses, each camera retracts its lens and extends it again. The lens of a camera
+  that has been on for a long time can have shifted: the camera then reports that it has focused,
+  while the pages are blurred, and focusing again does not help. Focusing takes about 8 seconds
+  longer. Keep focus does not move the lens.
+
 ## 2.3.7
 
 - The pages are stored upright. Pi Scan turns the JPEG files themselves, without decoding and

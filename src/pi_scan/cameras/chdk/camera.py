@@ -6,13 +6,14 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from time import sleep
 from uuid import uuid4
 
 from pi_scan.cameras.base import CameraIdentity
 from pi_scan.domain.configuration import LEGACY_ZOOM_CHOICES, CameraConfiguration
 from pi_scan.durability import sync_directory, sync_file
 
-from .errors import ChdkCaptureError, ChdkDiagnosticError
+from .errors import ChdkCaptureError, ChdkCommandError, ChdkDiagnosticError
 from .models import ChdkDevice
 from .transport import ChdkPtpTransport
 
@@ -21,6 +22,9 @@ _REMOTE_INTEGER = re.compile(r"^[0-9]+:return:(?:number:)?(?P<value>-?[0-9]+)\s*
 
 
 _FOCUS_DEADLINE_MS = 5000
+_RETRACTION_MS = 3000
+_RETRACTION_DEADLINE_MS = 8000
+_EXTENSION_ATTEMPTS = 3
 
 # The values of the property WB_MODE. The cameras of the second table count one further
 # from tungsten on.
@@ -190,7 +194,8 @@ class ChdkCamera:
         The camera reports with get_shooting that it has finished focusing. A lock before
         that moment does not hold the distance, so the button stays half pressed until then.
         """
-        self._focused_zoom = None
+        self._extend_lens_again()
+        self.prepare()
         result = self.transport.run(
             [
                 "=set_aflock(0); sleep(50); press('shoot_half'); local waited=0; "
@@ -207,6 +212,34 @@ class ChdkCamera:
         found = parse_remote_integer(result.stdout) != 0
         self._focused_zoom = self.settings.zoom
         return found
+
+    def _extend_lens_again(self) -> None:
+        """Retract the lens and extend it, by which the camera finds its position again.
+
+        The lens of a camera that has been on for a long time can be at another place than
+        the camera counts with. It then focuses beside the page, at every distance, and
+        reports that it succeeded. Moving the zoom does not correct this.
+        """
+        self._focused_zoom = None
+        connection = self.device.connection
+        self.transport.run(["play"], connection=connection)
+        self.transport.run(
+            [
+                f"=sleep({_RETRACTION_MS}); local waited={_RETRACTION_MS}; "
+                f"while get_zoom()~=0 and waited<{_RETRACTION_DEADLINE_MS} do "
+                "sleep(100); waited=waited+100 end; return true"
+            ],
+            connection=connection,
+        )
+        for attempt in range(1, _EXTENSION_ATTEMPTS + 1):
+            try:
+                self.transport.run(["rec"], connection=connection)
+                return
+            except ChdkCommandError:
+                # A camera refuses while its lens is still moving.
+                if attempt == _EXTENSION_ATTEMPTS:
+                    raise
+                sleep(1)
 
     def set_zoom(self, step: int) -> None:
         if step < 0:

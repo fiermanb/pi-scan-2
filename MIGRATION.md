@@ -47,6 +47,8 @@ appliance checkout.
   smaller than its place, nor larger than twice its original pixels, nor moved out of its place.
 - Pi Scan tells when a camera found nothing to focus on, and asks whether to focus again or to
   go on. 1.5 went on without a message.
+- The cameras retract and extend their lenses before focusing. 1.5 focused with the lens as it
+  stood.
 - The white balance is `auto` unless `PI_SCAN_WHITE_BALANCE` names another. 1.5 always used
   tungsten; `PI_SCAN_WHITE_BALANCE=tungsten` gives the colours of 1.5.
 - Another zoom, also one from the next disk, is set when the cameras are prepared, and then they
