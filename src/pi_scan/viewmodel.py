@@ -177,7 +177,7 @@ class ScannerViewState:
     can_rescan: bool = False
     can_dismiss_failure: bool = False
     can_recover: bool = False
-    can_swap: bool = False
+    can_switch_sides: bool = False
     can_finish: bool = False
     can_turn_off_cameras: bool = False
     can_apply_update: bool = False
@@ -542,7 +542,7 @@ def _with_controls(state: ScannerViewState) -> ScannerViewState:
         can_dismiss_failure=state.scanner_state == "capture_failed",
         can_rescan=ready and state.last_even_page is not None,
         can_recover=state.scanner_state in {"failed", "capture_failed"},
-        can_swap=state.scanner_state in {"new", "ready_to_focus"},
+        can_switch_sides=state.scanner_state in {"new", "ready_to_focus"},
         can_finish=state.scanner_state
         in {"new", "ready_to_focus", "ready", "capture_failed", "failed"},
         can_apply_update=state.update_version is not None and state.scanner_state == "new",

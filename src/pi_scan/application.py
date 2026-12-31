@@ -34,6 +34,7 @@ from pi_scan.domain.session import (
 )
 from pi_scan.events import ApplicationEvent, EventKind, JsonValue, program_output
 from pi_scan.preview import PreviewError, PreviewGenerator, PreviewImage
+from pi_scan.sides import SavedSides
 
 type EventSink = Callable[[ApplicationEvent], None]
 type DeviceDiscovery = Callable[[ChdkPtpTransport], Sequence[ChdkDevice]]
@@ -95,6 +96,7 @@ class PiScanApplication:
         diagnostics_directory: Path | None = None,
         preview_generator: PreviewGenerator | None = None,
         earlier: CameraSetup | None = None,
+        saved_sides: SavedSides | None = None,
     ) -> None:
         self.transport = transport
         self.image_directory = image_directory
@@ -110,6 +112,7 @@ class PiScanApplication:
             image_directory / ".pi-scan-previews"
         )
         self.earlier = earlier
+        self.saved_sides = saved_sides
         self.session: ScannerSession | None = None
         self._test_previews: dict[str, PreviewImage] = {}
 
@@ -164,8 +167,10 @@ class PiScanApplication:
     def initialize(self) -> ScannerSession:
         earlier = self.setup
         try:
+            cameras = self._search_cameras()
+            self._use_saved_sides(cameras)
             pair = assign_camera_pair(
-                self._search_cameras(),
+                cameras,
                 self.configuration,
                 earlier=None if earlier is None else earlier.configuration,
             )
@@ -194,6 +199,48 @@ class PiScanApplication:
         )
         self._emit_state()
         return self.session
+
+    def _use_saved_sides(self, cameras: Collection[SessionCamera]) -> None:
+        """Give the cameras the sides that the scanner remembers for exactly these two."""
+        if self.saved_sides is None:
+            return
+        try:
+            sides = self.saved_sides.load()
+        except (OSError, ValueError) as error:
+            self._warn_about_sides("read", error)
+            return
+        if sides is not None and set(sides.values()) == {
+            camera.identity.identifier for camera in cameras
+        }:
+            self.configuration = self.configuration.with_camera_positions(
+                even_identifier=sides[CameraSide.EVEN],
+                odd_identifier=sides[CameraSide.ODD],
+            )
+
+    def _remember_sides(self, cameras: CameraPair) -> None:
+        """Keep the sides for every start after this one. Scanning goes on without it."""
+        if self.saved_sides is None:
+            return
+        sides = {
+            side: camera.identity.identifier for side, camera in cameras.by_side(CameraSide).items()
+        }
+        try:
+            known = self.saved_sides.load()
+        except (OSError, ValueError):
+            known = None
+        if known == sides:
+            return
+        try:
+            self.saved_sides.save(sides)
+        except OSError as error:
+            self._warn_about_sides("saved", error)
+
+    def _warn_about_sides(self, what: str, error: Exception) -> None:
+        self._emit(
+            EventKind.HARDWARE_WARNING,
+            f"The sides of the cameras could not be {what} on this scanner: {error}",
+            {"component": "sides", "error_type": type(error).__name__, "error": str(error)},
+        )
 
     def _search_cameras(self, *, again: bool = False) -> list[SessionCamera]:
         """The cameras that are connected now, with the settings that are in use now.
@@ -248,6 +295,7 @@ class PiScanApplication:
         While a camera is missing, neither is prepared, and this can be asked for again.
         """
         self._save_setup(session.cameras)
+        self._remember_sides(session.cameras)
         cameras, missing = self._reach("prepare", tuple(CameraSide))
         session.replace_cameras(cameras)
         if missing:
@@ -531,19 +579,20 @@ class PiScanApplication:
                 with suppress(Exception):
                     camera.beep_failure()
 
-    def swap_cameras(self, *, save_to: Path | None = None) -> None:
+    def switch_sides(self, *, save_to: Path | None = None) -> None:
         session = self._require_session()
-        pair = session.swap_cameras()
+        pair = session.switch_sides()
         updated = self._configuration_with_sides(pair)
         destination = save_to or self.configuration_path
         try:
             if destination is not None:
                 save_legacy_configuration(destination, updated)
         except Exception as error:
-            session.swap_cameras()
-            self._emit_failure("swap_cameras", error)
+            session.switch_sides()
+            self._emit_failure("switch_sides", error)
             raise
         self.configuration = updated
+        self._remember_sides(pair)
         try:
             self._test_previews = self.preview_generator.swap_tests(self._test_previews)
         except PreviewError as error:
@@ -551,7 +600,7 @@ class PiScanApplication:
             self._emit_failure("preview", error)
         self._emit(
             EventKind.CAMERAS_ASSIGNED,
-            "Camera page roles swapped",
+            "Left and right switched",
             {
                 **{
                     f"{side}_test_preview": str(preview.path)

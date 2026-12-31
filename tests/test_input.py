@@ -61,7 +61,7 @@ class InputControllerTests(TestCase):
             ("r", "can_rescan", ApplicationCommand.RESCAN),
             ("f", "can_focus", ApplicationCommand.FOCUS),
             ("x", "can_recover", ApplicationCommand.RECOVER),
-            ("tab", "can_swap", ApplicationCommand.SWAP_CAMERAS),
+            ("tab", "can_switch_sides", ApplicationCommand.SWITCH_SIDES),
         )
         for key, capability, command in cases:
             with self.subTest(key=key):
@@ -96,12 +96,12 @@ class InputControllerTests(TestCase):
 
     def test_enter_keeps_a_focus_that_is_there_and_f_focuses_again(self) -> None:
         state = ScannerViewState(
-            screen=UiScreen.FOCUS_CHOICE, can_keep_focus=True, can_focus=True, can_swap=True
+            screen=UiScreen.FOCUS_CHOICE, can_keep_focus=True, can_focus=True, can_switch_sides=True
         )
         for key, command in (
             ("enter", ApplicationCommand.KEEP_FOCUS),
             ("f", ApplicationCommand.FOCUS),
-            ("tab", ApplicationCommand.SWAP_CAMERAS),
+            ("tab", ApplicationCommand.SWITCH_SIDES),
         ):
             with self.subTest(key=key):
                 view_model = FakeViewModel(state)
@@ -315,7 +315,7 @@ class WindowKeyTests(TestCase):
         for number, character, state, command in (
             (13, "\r", {"can_focus": True}, ApplicationCommand.FOCUS),
             (271, None, {"can_capture": True}, ApplicationCommand.CAPTURE),
-            (9, "\t", {"can_swap": True}, ApplicationCommand.SWAP_CAMERAS),
+            (9, "\t", {"can_switch_sides": True}, ApplicationCommand.SWITCH_SIDES),
             (
                 257,
                 chr(257),

@@ -406,19 +406,19 @@ class ApplicationTests(TestCase):
             cameras = application.session.cameras
             one_at = "even" if cameras.even.identity.identifier == "one" else "odd"
             two_at = "odd" if one_at == "even" else "even"
-            application.swap_cameras()
+            application.switch_sides()
             self.assertEqual(colours(assignment(events)), {})
-            application.swap_cameras()
+            application.switch_sides()
 
             application.test_capture("one")
-            application.swap_cameras()
+            application.switch_sides()
             self.assertEqual(colours(assignment(events)), {two_at: "red"})
             application.test_capture("two")
-            application.swap_cameras()
+            application.switch_sides()
             self.assertEqual(colours(assignment(events)), {one_at: "red", two_at: "blue"})
 
             application.initialize()
-            application.swap_cameras()
+            application.switch_sides()
             self.assertEqual(colours(assignment(events)), {})
 
     def test_cameras_are_swapped_even_if_a_test_shot_cannot_follow(self) -> None:
@@ -426,7 +426,7 @@ class ApplicationTests(TestCase):
             application, events = self.make_test_shot_application(directory)
             even = application.session.cameras.even
             application.test_capture("one").unlink()
-            application.swap_cameras()
+            application.switch_sides()
             self.assertIs(application.session.cameras.odd, even)
             failure, assigned, state = events[-3:]
             self.assertEqual(failure.kind, EventKind.OPERATION_FAILED)
@@ -527,7 +527,7 @@ class ApplicationTests(TestCase):
             for shot in shots:
                 self.assertEqual(shot.details["page_size"], [20, 40])
                 self.assertTrue(Path(str(shot.details["photograph"])).is_file())
-            application.swap_cameras()
+            application.switch_sides()
             swapped = events[-2] if events[-1].kind is EventKind.STATE_CHANGED else events[-1]
             application.prepare()
             application.focus()
@@ -644,7 +644,7 @@ class ApplicationTests(TestCase):
         with TemporaryDirectory() as directory:
             application, events, made = self.make_application(directory)
             application.initialize()
-            application.swap_cameras()
+            application.switch_sides()
             application.configuration = application.configuration.with_camera_settings(
                 "odd-serial", zoom="8"
             )
@@ -740,7 +740,7 @@ class ApplicationTests(TestCase):
             events.clear()
             application.initialize()
             application.prepare()
-            application.swap_cameras()
+            application.switch_sides()
             application.keep_focus()
             offered = ("ready_to_focus", True)
             self.assertEqual(told(), [("new", False), offered, offered, ("ready", False)])
@@ -758,7 +758,7 @@ class ApplicationTests(TestCase):
                 events[-1].message, "Scanner state changed to ready_to_focus; could not focus: odd"
             )
             self.assertEqual(events[-1].details["unfocused"], ["odd"])
-            application.swap_cameras()
+            application.switch_sides()
             self.assertEqual(events[-1].details["unfocused"], ["even"])
             odd.finds_focus = True
             application.focus()
@@ -770,7 +770,7 @@ class ApplicationTests(TestCase):
             first, _, _ = self.make_application(directory)
             self.assertIsNone(first.setup)
             session = first.initialize()
-            first.swap_cameras()
+            first.switch_sides()
             setup = first.setup
             self.assertIs(setup.cameras, session.cameras)
             self.assertEqual(
@@ -921,7 +921,7 @@ class ApplicationTests(TestCase):
             application, events, _ = self.make_application(directory)
             session = application.initialize()
             path = Path(directory) / "pi-scan.conf"
-            application.swap_cameras(save_to=path)
+            application.switch_sides(save_to=path)
             self.assertEqual(session.cameras.even.identity.identifier, "odd-serial")
             persisted = path.read_text(encoding="utf-8")
             self.assertIn('"position": "even"', persisted)
@@ -933,7 +933,7 @@ class ApplicationTests(TestCase):
             path = Path(directory) / "pi-scan.conf"
             application.configuration_path = path
             application.initialize()
-            application.swap_cameras()
+            application.switch_sides()
             self.assertTrue(path.exists())
 
     def test_swap_persistence_failure_restores_camera_roles_and_configuration(self) -> None:
@@ -949,12 +949,12 @@ class ApplicationTests(TestCase):
                 ),
                 self.assertRaisesRegex(OSError, "media failed"),
             ):
-                application.swap_cameras(save_to=Path(directory) / "pi-scan.conf")
+                application.switch_sides(save_to=Path(directory) / "pi-scan.conf")
             self.assertEqual(session.cameras, original_pair)
             self.assertEqual(application.configuration, original_configuration)
             self.assertEqual(events[-1].kind, EventKind.OPERATION_FAILED)
-            self.assertEqual(events[-1].message, "Swap cameras failed")
-            self.assertEqual(events[-1].details["operation"], "swap_cameras")
+            self.assertEqual(events[-1].message, "Switch sides failed")
+            self.assertEqual(events[-1].details["operation"], "switch_sides")
             self.assertEqual(events[-1].details["error"], "media failed")
 
     def test_configure_chdk_camera_updates_runtime_and_persists(self) -> None:

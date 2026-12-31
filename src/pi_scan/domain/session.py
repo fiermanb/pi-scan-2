@@ -334,7 +334,7 @@ class ScannerSession:
             SessionState.FAILED,
         )
 
-    def swap_cameras(self) -> CameraPair:
+    def switch_sides(self) -> CameraPair:
         """Swap page roles before focus and rebuild the capture coordinator."""
         self._require_state(SessionState.NEW, SessionState.READY_TO_FOCUS)
         self._use(self.cameras.swapped())

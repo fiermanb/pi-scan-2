@@ -34,7 +34,9 @@ appliance checkout.
 - Before every step Pi Scan checks that the scan disk is the one it began with, by the number in
   `debug/session.txt`, and writes nothing to another one. 1.5 had no such check.
 - As in 1.5, the next book starts with the sides, zoom, shutter speed and focus of the last one,
-  and the `pi-scan.conf` of its disk goes before them. The button Keep focus does what Next did
+  and the zoom and shutter speed in the `pi-scan.conf` of its disk go before them. The sides are
+  kept on the scanner as well, and those go before the disk; 1.5 kept them on the disk only. The
+  button Keep focus does what Next did
   on the focus screen of 1.5. It is offered only while both cameras are still locked at the zoom
   in use.
 - As in 1.5, two fingers enlarge the pages, one finger moves them, and the buttons `+`, `-` and

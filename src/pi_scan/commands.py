@@ -19,7 +19,7 @@ class ApplicationCommand(StrEnum):
     RESCAN = "rescan"
     DISMISS_FAILURE = "dismiss_failure"
     RECOVER = "recover"
-    SWAP_CAMERAS = "swap_cameras"
+    SWITCH_SIDES = "switch_sides"
     TURN_OFF_CAMERAS = "turn_off_cameras"
     APPLY_UPDATE = "apply_update"
     FINISH = "finish"

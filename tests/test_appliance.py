@@ -22,13 +22,14 @@ from pi_scan.cameras.gphoto import (
 )
 from pi_scan.commands import ApplicationCommand, ApplicationCommandRunner
 from pi_scan.domain.capture import CapturePairError
-from pi_scan.domain.configuration import ScannerConfiguration
+from pi_scan.domain.configuration import CameraSide, ScannerConfiguration
 from pi_scan.domain.session import (
     CameraAssignmentError,
     InvalidSessionTransition,
     SessionOperationError,
 )
 from pi_scan.input import InputController
+from pi_scan.sides import SavedSides, default_sides_path
 from pi_scan.storage import (
     FakeRemovableStorage,
     StorageError,
@@ -874,7 +875,7 @@ def test_operator_goes_from_one_book_to_the_next_with_the_keypad(tmp_path):
             reached(UiScreen.PREPARATION)
             press("1")
             state = reached(UiScreen.FOCUS_CHOICE)
-            assert state.can_keep_focus and state.can_focus and state.can_swap
+            assert state.can_keep_focus and state.can_focus and state.can_switch_sides
             press(digit)
             assert not reached(UiScreen.CAPTURE).can_keep_focus
         press("5")
@@ -1067,7 +1068,7 @@ def exchange(tmp_path):
         "capture",
         "rescan",
         "recover",
-        "swap_cameras",
+        "switch_sides",
         "test_cameras",
         "test_capture",
         "configure_camera",
@@ -1312,7 +1313,7 @@ def scanner(tmp_path):
     scanner = Scanner()
     scanner.insert("first")
     scanner.start()
-    scanner.hardware.swap_cameras()
+    scanner.hardware.switch_sides()
     scanner.hardware.configure_camera("canon-1", zoom="7", shutter="1/30")
     scanner.hardware.configure_camera("canon-2", zoom="6")
     assert not scanner.prepare()
@@ -1884,3 +1885,84 @@ def test_no_update_is_offered_when_the_media_carries_none(tmp_path):
     with pytest.raises(ApplianceStartupError, match="no application update"):
         hardware.apply_update()
     hardware.close()
+
+
+OTHER_SIDES = {"canon-1": {"position": "odd"}, "canon-2": {"position": "even"}}
+
+
+def sides_after_a_restart(scanner, saved, name, settings=None):
+    """Start the program anew with another stick, and tell which camera has which side."""
+    scanner.hardware.close()
+    scanner.insert(name, settings)
+    scanner.start_program()
+    scanner.hardware.saved_sides = saved
+    return {side: camera[0] for side, camera in scanner.start().items()}
+
+
+def test_the_scanner_remembers_switched_sides_for_every_stick(scanner, tmp_path):
+    saved = SavedSides(tmp_path / "state" / "camera-sides.json")
+    before = sides_after_a_restart(scanner, saved, "second")
+    assert saved.load() is None
+    scanner.hardware.switch_sides()
+    switched = {"even": before["odd"], "odd": before["even"]}
+    assert saved.load() == switched
+    assert sides_after_a_restart(scanner, saved, "empty") == switched
+    stale = {
+        before[side]: {"position": side, "zoom": "7", "shutter": "1/30"} for side in ("even", "odd")
+    }
+    assert sides_after_a_restart(scanner, saved, "stale", stale) == switched
+    # Only the sides are those of the scanner, and the stick receives them with the pages.
+    scanner.prepare()
+    assert scanner.saved() == {
+        switched[side]: {"position": side, "zoom": "7", "shutter": "1/30"}
+        for side in ("even", "odd")
+    }
+
+
+def test_the_scanner_remembers_the_sides_that_were_used(scanner, tmp_path):
+    saved = SavedSides(tmp_path / "camera-sides.json")
+    used = {"even": "canon-2", "odd": "canon-1"}
+    assert sides_after_a_restart(scanner, saved, "second", OTHER_SIDES) == used
+    scanner.prepare()
+    assert saved.load() == used
+
+
+def test_remembered_sides_are_for_these_two_cameras_only(scanner, tmp_path):
+    saved = SavedSides(tmp_path / "camera-sides.json")
+    saved.save({CameraSide.EVEN: "canon-1", CameraSide.ODD: "canon-9"})
+    assert sides_after_a_restart(scanner, saved, "second", OTHER_SIDES) == {
+        "even": "canon-2",
+        "odd": "canon-1",
+    }
+
+
+@pytest.mark.parametrize("text", ["", "[]", '{"even": "canon-1"}', '{"even": "a", "odd": "a"}'])
+def test_unreadable_sides_are_named_and_replaced(scanner, tmp_path, text):
+    path = tmp_path / "camera-sides.json"
+    path.write_text(text, encoding="utf-8")
+    saved = SavedSides(path)
+    used = sides_after_a_restart(scanner, saved, "second", OTHER_SIDES)
+    warnings = [event for event in scanner.events if event.details.get("component") == "sides"]
+    assert len(warnings) == 1 and "could not be read" in warnings[0].message
+    scanner.prepare()
+    assert saved.load() == used
+
+
+def test_scanning_goes_on_when_the_sides_cannot_be_saved(scanner, tmp_path):
+    (tmp_path / "file").write_text("", encoding="utf-8")
+    saved = SavedSides(tmp_path / "file" / "camera-sides.json")
+    before = sides_after_a_restart(scanner, saved, "second")
+    scanner.hardware.switch_sides()
+    assert any("could not be saved" in event.message for event in scanner.events)
+    assert scanner.saved()[before["even"]]["position"] == "odd"
+    scanner.prepare()
+    scanner.hardware.focus()
+
+
+def test_the_sides_are_kept_with_the_state_of_the_account(monkeypatch, tmp_path):
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    assert default_sides_path() == tmp_path / "pi-scan" / "camera-sides.json"
+    monkeypatch.setenv("XDG_STATE_HOME", "relative")
+    monkeypatch.setattr(Path, "home", lambda: tmp_path / "home")
+    expected = tmp_path / "home" / ".local" / "state" / "pi-scan" / "camera-sides.json"
+    assert default_sides_path() == expected

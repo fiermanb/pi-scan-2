@@ -239,9 +239,9 @@ class ScannerSessionTests(TestCase):
             session.focus()
             self.assertEqual(session.state, SessionState.READY_TO_FOCUS)
             self.assertEqual(session.unfocused, (CameraSide.EVEN,))
-            session.swap_cameras()
+            session.switch_sides()
             self.assertEqual(session.unfocused, (CameraSide.ODD,))
-            session.swap_cameras()
+            session.switch_sides()
             even.finds_focus = True
             session.focus()
             self.assertEqual((session.state, session.unfocused), (SessionState.READY, ()))

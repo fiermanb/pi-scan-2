@@ -26,17 +26,17 @@ SCREEN_DIGITS: dict[UiScreen, dict[str, tuple[ApplicationCommand, ...]]] = {
         # 1.5 offered the media update as "2" on the screen before the cameras.
         "2": (ApplicationCommand.APPLY_UPDATE,),
         "3": (ApplicationCommand.TEST_CAMERAS,),
-        "5": (ApplicationCommand.SWAP_CAMERAS,),
+        "5": (ApplicationCommand.SWITCH_SIDES,),
     },
     UiScreen.FOCUS_CONFIRMATION: {
         "1": (ApplicationCommand.FOCUS,),
         "3": (ApplicationCommand.FOCUS,),
-        "5": (ApplicationCommand.SWAP_CAMERAS,),
+        "5": (ApplicationCommand.SWITCH_SIDES,),
     },
     UiScreen.FOCUS_CHOICE: {
         "1": (ApplicationCommand.KEEP_FOCUS,),
         "3": (ApplicationCommand.FOCUS,),
-        "5": (ApplicationCommand.SWAP_CAMERAS,),
+        "5": (ApplicationCommand.SWITCH_SIDES,),
     },
     # 1.5 never captured from a digit: capture was the pedal, B, C or space, so
     # that a mistaken keypress could not consume a page number.
@@ -61,7 +61,7 @@ _PERMISSIONS: dict[ApplicationCommand, str] = {
     ApplicationCommand.RESCAN: "can_rescan",
     ApplicationCommand.DISMISS_FAILURE: "can_dismiss_failure",
     ApplicationCommand.RECOVER: "can_recover",
-    ApplicationCommand.SWAP_CAMERAS: "can_swap",
+    ApplicationCommand.SWITCH_SIDES: "can_switch_sides",
     ApplicationCommand.FINISH: "can_finish",
     ApplicationCommand.TURN_OFF_CAMERAS: "can_turn_off_cameras",
     ApplicationCommand.APPLY_UPDATE: "can_apply_update",
@@ -175,7 +175,7 @@ class InputController:
             elif normalized == "x":
                 command = ApplicationCommand.RECOVER
             elif normalized == "tab":
-                command = ApplicationCommand.SWAP_CAMERAS
+                command = ApplicationCommand.SWITCH_SIDES
             elif normalized in {"enter", "numpadenter"}:
                 command = _default_command(state)
 

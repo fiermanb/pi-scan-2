@@ -33,7 +33,7 @@ The graphical interface can be operated by touch or with a mouse. As in Pi Scan 
 
 ### Keyboard
 
-A complete book can be scanned from a keyboard alone. Enter performs the main action shown on the current screen. Tab swaps the odd and even cameras until the scanning screen appears. Esc closes Pi Scan and ejects the scan disk.
+A complete book can be scanned from a keyboard alone. Enter performs the main action shown on the current screen. Tab switches the left and right cameras until the scanning screen appears. Esc closes Pi Scan and ejects the scan disk.
 
 On the screen with the camera settings, these keys choose the previous and the next value:
 
@@ -51,7 +51,7 @@ The numeric keypad behavior from Pi Scan 1.5 is retained. Its meaning depends on
 * `1` prepares the cameras, focuses them or keeps the focus of the last book, starts recovery, tries a failed start again, or begins with the next book or another disk
 * `2` installs an offered update, saves a CHDK log, or turns off the cameras
 * `3` takes a test photograph with both cameras, focuses, rescans, or saves a CHDK log
-* `5` swaps camera sides or finishes the book
+* `5` switches left and right, or finishes the book
 * `9` closes Pi Scan after a finished book
 
 No number key captures a page pair, so an accidental keypress cannot consume the next two page numbers.
@@ -156,7 +156,7 @@ Pi Scan waits for the scan disk, verifies that it can write to it, and then sear
 
 1. Insert the scan disk and turn on both cameras. Wait for CHDK to finish booting before connecting them if that is what their boot method requires.
 2. Start Pi Scan if it is not open yet. Check that it shows two different cameras, and the number of the next pages that you expect: on a disk with earlier scans it continues after the last page.
-3. Assign the cameras to the odd and even pages. Test Even and Test Odd take a test photograph and show it above the buttons of that camera; `3` does so with both cameras at once. If the pages appear upside down and on the wrong side, the cameras are reversed: swap them before focusing, and the test photographs change sides with them. The assignments are saved by camera serial number.
+3. Assign the cameras to the odd and even pages. Test Even and Test Odd take a test photograph and show it above the buttons of that camera; `3` does so with both cameras at once. If the pages appear upside down and on the wrong side, select Switch left and right before focusing, and the test photographs change sides with them. The scanner remembers the sides by the serial numbers of the cameras, also after a restart and with another scan disk. Select the button again only after the cameras themselves have changed places.
 4. Adjust zoom and shutter speed if necessary. Below each page, `<` chooses the previous value and `>` the next one. Take another test photograph to see the result, and enlarge it to judge it by its original pixels. The chosen values are saved when the next test photograph is taken, when a button of the bottom row is used, or when Pi Scan closes. Test photographs do not consume page numbers, so this is the right time to experiment.
 5. Put two pages with plenty of printed detail against the platen and focus the cameras. Pi Scan autofocuses once and then locks the focus, for this book and for the next ones. If a camera finds nothing to focus on, for example because the platen is empty, the screen names it. Place printed pages against the platen and select Focus cameras again. Keep focus goes on with the lens as it stands, which usually gives blurred pages.
 6. Take the first pair, then enlarge and pan the previews to inspect focus. An enlarged preview is drawn from the photograph itself, and it stays enlarged for the following pairs until you select `0`.
@@ -172,7 +172,7 @@ Before every capture Pi Scan keeps a free-space reserve of 256 MiB. The hardware
 
 ### The Next Book
 
-The next book starts with the sides, zoom, shutter speed and focus that the cameras had for the last one. If its disk already has a `pi-scan.conf`, the values in that file are used instead. Prepare saves the values in use on the disk, so that the book can be continued with them after Pi Scan was closed.
+The next book starts with the sides, zoom, shutter speed and focus that the cameras had for the last one. If its disk already has a `pi-scan.conf`, the zoom and shutter speed in that file are used instead. The sides are always those that the scanner remembers for these two cameras. Prepare saves the values in use on the disk, so that the book can be continued with them after Pi Scan was closed.
 
 After Prepare the screen offers to keep the focus:
 
@@ -263,6 +263,11 @@ To update a scanner, run the installer of the new release over the old one, as d
 Installing an update from removable media runs code from that media. Pi Scan therefore never installs it silently. Only accept an update from a source you trust.
 
 ## Version Notes
+
+### 2.3.3
+
+* The scanner remembers which camera is on which side, for every scan disk and after a restart
+* The button Swap cameras is now named Switch left and right
 
 ### 2.3.2
 

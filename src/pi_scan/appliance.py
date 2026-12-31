@@ -34,6 +34,7 @@ from pi_scan.domain.configuration import (
 from pi_scan.domain.session import CameraSetup, SessionCamera, SessionState
 from pi_scan.events import ApplicationEvent, EventKind, JsonValue, program_output
 from pi_scan.preview import PreviewGenerator
+from pi_scan.sides import SavedSides
 from pi_scan.storage import (
     RemovableStorage,
     StorageCapacityGuard,
@@ -266,6 +267,7 @@ class HardwareApplication:
         storage_timeout: float | None = None,
         minimum_free_bytes: int = 256 * 1024 * 1024,
         white_balance: str = "auto",
+        saved_sides: SavedSides | None = None,
         waiter: StorageWaiter | None = None,
         force_eject_after: float = 60.0,
         retry_interval: float = 1.0,
@@ -279,6 +281,7 @@ class HardwareApplication:
         self.storage_timeout = storage_timeout
         self.minimum_free_bytes = minimum_free_bytes
         self.white_balance = white_balance
+        self.saved_sides = saved_sides
         self.force_eject_after = force_eject_after
         self.retry_interval = retry_interval
         self.clock = clock
@@ -318,6 +321,7 @@ class HardwareApplication:
                 clock=self.clock,
                 sleeper=self.sleeper,
                 earlier=self._setup,
+                saved_sides=self.saved_sides,
             )
         return self.runtime.application.initialize()
 
@@ -336,8 +340,8 @@ class HardwareApplication:
     def recover(self):
         return self._with_storage("recover").recover()
 
-    def swap_cameras(self):
-        return self._with_storage("swap_cameras").swap_cameras()
+    def switch_sides(self):
+        return self._with_storage("switch_sides").switch_sides()
 
     def turn_off_cameras(self):
         return self._application().turn_off_cameras()
@@ -511,10 +515,12 @@ def create_appliance(
     clock: Callable[[], float] = monotonic,
     sleeper: Callable[[float], None] = sleep,
     earlier: CameraSetup | None = None,
+    saved_sides: SavedSides | None = None,
 ) -> ApplianceRuntime:
     """Mount one removable volume and construct the physical-camera application.
 
-    Settings that the volume does not hold are those of the earlier session, if any.
+    Settings that the volume does not hold are those of the earlier session, if any. The
+    saved sides, if any, go before those of the volume.
     """
     if selected_volume is None:
         volumes = storage.discover()
@@ -608,6 +614,7 @@ def create_appliance(
             diagnostics_directory=diagnostics_path.parent,
             preview_generator=PreviewGenerator(preview_directory),
             earlier=earlier,
+            saved_sides=saved_sides,
         )
         update_package = find_update(root, __version__)
         if update_package is not None:

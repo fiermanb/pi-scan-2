@@ -215,8 +215,8 @@ class KeypadTests(TestCase):
         )
         for screen in (UiScreen.FOCUS_CONFIRMATION, UiScreen.FOCUS_CHOICE):
             self.assertEqual(
-                self.dispatched("5", screen=screen, can_swap=True),
-                [ApplicationCommand.SWAP_CAMERAS],
+                self.dispatched("5", screen=screen, can_switch_sides=True),
+                [ApplicationCommand.SWITCH_SIDES],
             )
 
     def test_after_a_book_the_digits_are_those_of_the_first_screen(self) -> None:

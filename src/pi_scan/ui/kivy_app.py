@@ -21,6 +21,7 @@ from pi_scan.events import ApplicationEvent, EventKind
 from pi_scan.hardware import GpioZeroPedal, Pedal, PedalUnavailable
 from pi_scan.input import InputController
 from pi_scan.pages import PageReader
+from pi_scan.sides import SavedSides, default_sides_path
 from pi_scan.simulator import create_simulator
 from pi_scan.storage import LinuxRemovableStorage
 from pi_scan.touch import TapDetector, TouchscreenReader, TwoFingers
@@ -149,6 +150,7 @@ def create_app(
             event_sink=bridge,
             storage_timeout=storage_timeout,
             white_balance=white_balance,
+            saved_sides=SavedSides(default_sides_path()),
             minimum_free_bytes=minimum_free_bytes,
         )
         application = hardware_application
@@ -307,7 +309,7 @@ def create_app(
                     "The cameras focus by themselves and keep that focus for every page.",
                     (
                         ("Focus cameras", ApplicationCommand.FOCUS),
-                        ("Swap cameras", ApplicationCommand.SWAP_CAMERAS),
+                        ("Switch left and right", ApplicationCommand.SWITCH_SIDES),
                     ),
                 )
             )
@@ -319,7 +321,7 @@ def create_app(
                     (
                         ("Keep focus", ApplicationCommand.KEEP_FOCUS),
                         ("Focus cameras", ApplicationCommand.FOCUS),
-                        ("Swap cameras", ApplicationCommand.SWAP_CAMERAS),
+                        ("Switch left and right", ApplicationCommand.SWITCH_SIDES),
                     ),
                 )
             )
@@ -414,7 +416,7 @@ def create_app(
             layout.add_widget(self._page_row(UiScreen.PREPARATION, self._camera_row))
             layout.add_widget(
                 self._command_row(
-                    ("Swap cameras", ApplicationCommand.SWAP_CAMERAS),
+                    ("Switch left and right", ApplicationCommand.SWITCH_SIDES),
                     ("Turn off cameras", ApplicationCommand.TURN_OFF_CAMERAS),
                     ("Install update from media", ApplicationCommand.APPLY_UPDATE),
                     ("Prepare", ApplicationCommand.PREPARE),
@@ -543,7 +545,7 @@ def create_app(
                 ApplicationCommand.TURN_OFF_CAMERAS: state.can_turn_off_cameras,
                 ApplicationCommand.APPLY_UPDATE: state.can_apply_update,
                 ApplicationCommand.PREPARE: state.can_prepare,
-                ApplicationCommand.SWAP_CAMERAS: state.can_swap,
+                ApplicationCommand.SWITCH_SIDES: state.can_switch_sides,
                 ApplicationCommand.KEEP_FOCUS: state.can_keep_focus,
                 ApplicationCommand.FOCUS: state.can_focus,
                 ApplicationCommand.CAPTURE: state.can_capture,

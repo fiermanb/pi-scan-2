@@ -34,7 +34,7 @@ LF line endings so Linux deployment files remain executable after Windows develo
 
 ## Release decisions
 
-- Release version selected: `2.3.2`.
+- Release version selected: `2.3.3`.
 - Keep CHDK support mandatory in hardware mode.
 - Review `MIGRATION.md`, `CHANGELOG.md`, and the physical-hardware limitation text.
 - Review the complete Git diff before staging.
@@ -61,6 +61,8 @@ internal cache, so repeat on the hardware:
 - Pull the scan disk out directly after `Page pair captured`, and after `Page pair rescanned`.
   The reported pages must open on a computer.
 - Exchange the scan disk for a copy during a book. The copy must stay unchanged.
+- Select Switch left and right, restart, and begin with an empty scan disk and with one that has
+  the old sides. The pages must be upright and on the right sides both times.
 - Leave the cameras idle for a quarter of an hour after a book, then scan the next one with Keep
   focus. Its pages must be as sharp as those of the first book.
 - Change the zoom of one camera for a next book. Its test photograph must be sharp, and Keep

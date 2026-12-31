@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.3.3
+
+- The scanner remembers the sides of its two cameras, by their serial numbers. They hold after a
+  restart and for every scan disk, and go before the sides in the `pi-scan.conf` of the disk.
+- Renamed the button Swap cameras to Switch left and right.
+
 ## 2.3.2
 
 - Renamed the button Focus and lock to Focus cameras. The text above it tells that the cameras

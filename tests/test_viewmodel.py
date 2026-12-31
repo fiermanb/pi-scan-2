@@ -562,7 +562,7 @@ class ScannerViewModelTests(TestCase):
                 self.assertEqual(state.scanner_state, "ready_to_focus")
                 self.assertEqual(state.screen, UiScreen.FOCUS_CONFIRMATION)
                 self.assertTrue(state.can_focus)
-                self.assertTrue(state.can_swap)
+                self.assertTrue(state.can_switch_sides)
 
                 view_model.dispatch(ApplicationCommand.FOCUS).result(timeout=2)
                 state = view_model.poll()
@@ -644,7 +644,7 @@ class ScannerViewModelTests(TestCase):
             changed("ready_to_focus", can_keep_focus=False),
         )
         self.assertEqual(asked.screen, UiScreen.FOCUS_CHOICE)
-        self.assertTrue(asked.can_keep_focus and asked.can_focus and asked.can_swap)
+        self.assertTrue(asked.can_keep_focus and asked.can_focus and asked.can_switch_sides)
         self.assertEqual(focused.screen, UiScreen.CAPTURE)
         self.assertFalse(focused.can_keep_focus)
         self.assertEqual(usual.screen, UiScreen.FOCUS_CONFIRMATION)
