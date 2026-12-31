@@ -1,3 +1,3 @@
 """Python 3 implementation of Pi Scan."""
 
-__version__ = "2.3.4"
+__version__ = "2.3.5"

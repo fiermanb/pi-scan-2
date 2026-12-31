@@ -510,7 +510,7 @@ def _focus_warning(sides: JsonValue) -> str | None:
     cameras = (
         f"The {sides[0]} camera could not focus." if len(sides) == 1 else "No camera could focus."
     )
-    return f"{cameras} Place text pages against the platen and focus again."
+    return f"{cameras} Place pages against the glass and focus again."
 
 
 def _with_controls(state: ScannerViewState) -> ScannerViewState:

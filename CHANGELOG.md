@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.3.5
+
+- The screens and the documents say glass instead of platen, and the screens pages instead of
+  text pages.
+- Shortened the text on the screen after a camera failure.
+
 ## 2.3.4
 
 - Shortened the text on both focus screens to what has to be done first.

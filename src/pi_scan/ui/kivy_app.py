@@ -305,7 +305,7 @@ def create_app(
             self.manager.add_widget(
                 self._make_screen(
                     UiScreen.FOCUS_CONFIRMATION,
-                    "Place text pages against the platen.",
+                    "Place pages against the glass.",
                     (
                         ("Focus cameras", ApplicationCommand.FOCUS),
                         ("Switch left and right", ApplicationCommand.SWITCH_SIDES),
@@ -315,7 +315,7 @@ def create_app(
             self.manager.add_widget(
                 self._make_screen(
                     UiScreen.FOCUS_CHOICE,
-                    "To focus again, place text pages against the platen.",
+                    "To focus again, place pages against the glass.",
                     (
                         ("Keep focus", ApplicationCommand.KEEP_FOCUS),
                         ("Focus cameras", ApplicationCommand.FOCUS),
@@ -339,8 +339,8 @@ def create_app(
             self.manager.add_widget(
                 self._make_screen(
                     UiScreen.ERROR,
-                    "A camera operation failed. Switch on or reconnect cameras, place text pages\n"
-                    "against the platen, and recover. Both cameras are then focused again.",
+                    "A camera operation failed. Switch on or reconnect cameras, place pages\n"
+                    "against the glass, and recover.",
                     (
                         ("Continue", ApplicationCommand.DISMISS_FAILURE),
                         ("Save CHDK debug logs", ApplicationCommand.SAVE_DEBUG_LOGS),
