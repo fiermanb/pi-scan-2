@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.3.7
+
+- The pages are stored upright. Pi Scan turns the JPEG files themselves, without decoding and
+  saving them again, so nothing of the photograph is lost. The camera data stay in the file; the
+  small pictures that cameras add for their own screen are left out. This needs the package
+  `libturbojpeg0`. RAW files are not turned, and
+  a JPEG that cannot be turned without loss only receives the EXIF mark to show it upright.
+- The pictures for the screen are kept on the scanner until Pi Scan closes. The folder
+  `images/.pi-scan-previews` that earlier versions left on a scan disk is removed at the start.
+
 ## 2.3.6
 
 - The scan disk stays available after Done and after closing Pi Scan, so that the next book can

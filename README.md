@@ -133,7 +133,6 @@ Put the scan disk in its reader before beginning. Pi Scan accepts exactly one re
 * `debug/error.log` for a readable error history
 * `debug/events.jsonl` for detailed machine-readable events
 * `debug/session.txt`, by which Pi Scan recognizes the disk that it began with
-* `images/.pi-scan-previews/` for the preview and focus-inspection images
 
 Existing numbered images are left alone. A new session continues with the next even page number, so a book can be scanned over more than one session as long as its files remain on the disk.
 
@@ -185,7 +184,7 @@ Keep focus is not offered when the zoom of a camera was changed, when a camera w
 
 ### After Capture
 
-Pi Scan controls capture only. The scan disk will contain alternating odd and even JPEG files named `0000.jpg`, `0001.jpg`, and so on. Cropping, deskewing, page cleanup, OCR, and assembly into PDF or another format are separate post-processing jobs. ScanTailor and similar programs can perform much of that work.
+Pi Scan controls capture only. The scan disk will contain alternating odd and even JPEG files named `0000.jpg`, `0001.jpg`, and so on. They are upright: Pi Scan turns each photograph without loss of quality before it stores it. RAW files stay as the camera made them. Cropping, deskewing, page cleanup, OCR, and assembly into PDF or another format are separate post-processing jobs. ScanTailor and similar programs can perform much of that work.
 
 ## Troubleshooting
 
@@ -263,6 +262,11 @@ To update a scanner, run the installer of the new release over the old one, as d
 Installing an update from removable media runs code from that media. Pi Scan therefore never installs it silently. Only accept an update from a source you trust.
 
 ## Version Notes
+
+### 2.3.7
+
+* The pages on the scan disk are upright
+* The pictures for the screen are no longer stored on the scan disk
 
 ### 2.3.6
 

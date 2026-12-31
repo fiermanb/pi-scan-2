@@ -5,12 +5,13 @@ import shutil
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from uuid import uuid4
 
 from pi_scan.cameras.base import CAPTURE_IMAGE_SUFFIXES, Camera
 from pi_scan.durability import sync_directory, sync_file
+from pi_scan.orientation import TURNS, TurnError, turn
 
 
 class CapturePairError(RuntimeError):
@@ -34,6 +35,8 @@ class CapturePairResult:
     odd_page: int
     even_files: tuple[Path, ...]
     odd_files: tuple[Path, ...]
+    # The sides whose photographs are stored as the camera delivered them, with the reason.
+    not_turned: dict[str, Exception] = field(default_factory=dict[str, Exception])
 
 
 class CaptureCoordinator:
@@ -64,6 +67,7 @@ class CaptureCoordinator:
         preserve_staging = False
         try:
             captures = self._capture_to_staging(cameras, staging)
+            not_turned = self._turn_upright(captures)
             targets = {
                 "even": self._targets(
                     captures["even"], staging / "even", image_directory, even_page
@@ -78,6 +82,7 @@ class CaptureCoordinator:
                 odd_page=even_page + 1,
                 even_files=tuple(target for _, target in targets["even"]),
                 odd_files=tuple(target for _, target in targets["odd"]),
+                not_turned=not_turned,
             )
         except CapturePairError as error:
             preserve_staging = error.recovery_directory is not None
@@ -112,6 +117,24 @@ class CaptureCoordinator:
         for side, paths in captures.items():
             self._validate_artifacts(side, staging / side, paths)
         return captures
+
+    @staticmethod
+    def _turn_upright(captures: dict[str, Sequence[Path]]) -> dict[str, Exception]:
+        """Turn both pages. One that cannot be turned is better than none."""
+        failures: dict[str, Exception] = {}
+        with ThreadPoolExecutor(max_workers=2, thread_name_prefix="pi-scan-turn") as executor:
+            turned = {
+                side: executor.submit(turn, path, TURNS[side])
+                for side, paths in captures.items()
+                for path in paths
+                if _published_suffix(path) == ".jpg"
+            }
+            for side, future in turned.items():
+                try:
+                    future.result()
+                except TurnError as error:
+                    failures[side] = error
+        return failures
 
     @staticmethod
     def _validate_artifacts(side: str, base: Path, paths: Sequence[Path]) -> None:

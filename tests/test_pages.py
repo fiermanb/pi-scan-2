@@ -11,13 +11,14 @@ from pi_scan.pages import PageReader, read_tiles
 
 class PageTests(TestCase):
     def photograph(self, directory: str, side: str) -> Path:
-        """An upright page of 60 by 100 pixels that a camera photographed lying down."""
+        """An upright page of 60 by 100 pixels, stored lying down with a mark to turn it."""
         page = Image.new("RGB", (60, 100), "white")
         page.paste("red", (0, 0, 60, 40))
         page.paste("blue", (0, 40, 20, 100))
         path = Path(directory) / f"{side}.png"
-        lying = Image.Transpose.ROTATE_270 if side == "even" else Image.Transpose.ROTATE_90
-        page.transpose(lying).save(path)
+        exif = Image.Exif()
+        exif[274] = 6
+        page.transpose(Image.Transpose.ROTATE_90).save(path, exif=exif)
         return path
 
     def test_the_tiles_make_up_the_upright_page(self) -> None:

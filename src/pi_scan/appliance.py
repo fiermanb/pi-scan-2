@@ -1,6 +1,7 @@
 """Composition root for a physical Pi Scan appliance."""
 
 import os
+import re
 from collections.abc import Callable, Generator
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
@@ -33,7 +34,6 @@ from pi_scan.domain.configuration import (
 )
 from pi_scan.domain.session import CameraSetup, SessionCamera, SessionState
 from pi_scan.events import ApplicationEvent, EventKind, JsonValue, program_output
-from pi_scan.preview import PreviewGenerator
 from pi_scan.sides import SavedSides
 from pi_scan.storage import (
     RemovableStorage,
@@ -47,6 +47,8 @@ from pi_scan.storage import (
     StorageWaitStatus,
 )
 from pi_scan.update import UpdatePackage, apply_update, find_update
+
+_STORED_PICTURE = re.compile(r"(\d{4,}|(test|detail)-(even|odd)(-original)?)\.jpg")
 
 
 class ApplianceStartupError(RuntimeError):
@@ -71,6 +73,17 @@ def _verify_writable_storage(root: Path) -> None:
             os.fsync(probe.fileno())
     except OSError as error:
         raise StorageError(f"removable storage is not writable: {root}: {error}") from error
+
+
+def _remove_stored_pictures(folder: Path) -> None:
+    """Remove the pictures for the screen that Pi Scan 2.0 to 2.3 left on the scan media."""
+    if folder.is_symlink() or not folder.is_dir():
+        return
+    with suppress(OSError):
+        for path in folder.iterdir():
+            if _STORED_PICTURE.fullmatch(path.name):
+                path.unlink()
+        folder.rmdir()
 
 
 def _while_present(mark: StorageMark, sink: EventSink) -> EventSink:
@@ -541,7 +554,6 @@ def create_appliance(
         diagnostics_path = root / "debug" / "events.jsonl"
         error_log_path = root / "debug" / "error.log"
         mark = StorageMark(root / "debug" / "session.txt")
-        preview_directory = image_directory / ".pi-scan-previews"
         managed_paths = (
             image_directory,
             configuration_path,
@@ -549,14 +561,13 @@ def create_appliance(
             diagnostics_path,
             error_log_path,
             mark.path,
-            preview_directory,
         )
         for managed_path in managed_paths:
             if managed_path.is_symlink():
                 raise StorageError(
                     f"managed removable-media path is a symbolic link: {managed_path}"
                 )
-        managed_directories = (image_directory, diagnostics_path.parent, preview_directory)
+        managed_directories = (image_directory, diagnostics_path.parent)
         for managed_directory in managed_directories:
             if managed_directory.exists() and not managed_directory.is_dir():
                 raise StorageError(
@@ -579,6 +590,7 @@ def create_appliance(
             else settings
         )
         mark.write()
+        _remove_stored_pictures(image_directory / ".pi-scan-previews")
         chdk = chdk_transport or ChdkPtpTransport()
         events = EventFanout(
             (
@@ -606,7 +618,6 @@ def create_appliance(
             configuration_path=configuration_path,
             before_capture=capacity_guard.check,
             diagnostics_directory=diagnostics_path.parent,
-            preview_generator=PreviewGenerator(preview_directory),
             earlier=earlier,
             saved_sides=saved_sides,
         )

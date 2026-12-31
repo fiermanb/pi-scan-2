@@ -108,9 +108,7 @@ class PiScanApplication:
         self.configuration_path = configuration_path
         self.before_capture = before_capture or (lambda: None)
         self.diagnostics_directory = diagnostics_directory
-        self.preview_generator = preview_generator or PreviewGenerator(
-            image_directory / ".pi-scan-previews"
-        )
+        self.preview_generator = preview_generator or PreviewGenerator()
         self.earlier = earlier
         self.saved_sides = saved_sides
         self.session: ScannerSession | None = None
@@ -676,6 +674,12 @@ class PiScanApplication:
             "odd_page": result.odd_page,
             "rescan": rescan,
         }
+        for side, error in result.not_turned.items():
+            self._emit(
+                EventKind.HARDWARE_WARNING,
+                f"The {side} page is stored as the camera delivered it: {error}",
+                {"component": "pages", "error_type": type(error).__name__, "error": str(error)},
+            )
         try:
             previews = self.preview_generator.generate(result)
         except PreviewError as error:

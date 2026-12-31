@@ -31,6 +31,11 @@ for required_command in python3.13 chdkptp lsblk udisksctl; do
         exit 2
     fi
 done
+if ! ldconfig -p | grep -q 'libturbojpeg\.so\.0'; then
+    echo "libturbojpeg0 is required to store the pages upright" >&2
+    echo "install it with: sudo apt install -y libturbojpeg0" >&2
+    exit 2
+fi
 if ! id "$pi_scan_user" >/dev/null 2>&1; then
     echo "unknown appliance user: $pi_scan_user" >&2
     echo "Raspberry Pi OS has created no default 'pi' account since April 2022." >&2

@@ -6,7 +6,7 @@ from time import monotonic, sleep
 from unittest.mock import patch
 
 import pytest
-from PIL import Image
+from PIL import Image, ImageOps
 
 from pi_scan.appliance import (
     ApplianceStartupError,
@@ -321,7 +321,7 @@ def test_multiply_mounted_storage_is_rejected_and_ejected(tmp_path):
 
 @pytest.mark.parametrize(
     "managed_name",
-    ["images", "pi-scan.conf", "debug", "events.jsonl", "session.txt", ".pi-scan-previews"],
+    ["images", "pi-scan.conf", "debug", "events.jsonl", "session.txt"],
 )
 def test_symbolic_link_managed_path_is_rejected_and_ejected(tmp_path, managed_name):
     class TrackingStorage(FakeRemovableStorage):
@@ -887,7 +887,7 @@ def test_operator_sets_up_the_cameras_from_the_keyboard(tmp_path):
         assert state.enlarged
         for picture in state.pictures(UiScreen.PREPARATION):
             with Image.open(picture.photograph) as opened:
-                assert picture.page_size == (opened.height, opened.width)
+                assert picture.page_size == ImageOps.exif_transpose(opened).size
 
         press("5")
         state = settled()
@@ -1290,6 +1290,29 @@ def test_the_next_book_can_go_on_the_same_stick_without_taking_it_out(scanner):
     scanner.hardware.keep_focus()
     assert scanner.photograph() == FIRST_BOOK
     assert (scanner.socket.place / "images" / "0003.jpg").is_file()
+
+
+def test_the_stick_holds_no_pictures_for_the_screen(scanner):
+    scanner.hardware.finish()
+    folder = scanner.socket.stick / "images" / ".pi-scan-previews"
+    assert not folder.exists()
+    folder.mkdir()
+    for name in ("0000", "10001", "test-odd", "test-odd-original", "detail-even"):
+        (folder / f"{name}.jpg").write_bytes(b"made for the screen")
+    scanner.start()
+    images = scanner.socket.place / "images"
+    assert {path.name for path in images.iterdir()} == {"0000.jpg", "0001.jpg"}
+
+
+def test_an_unknown_file_among_the_pictures_for_the_screen_is_left_alone(scanner):
+    scanner.hardware.finish()
+    folder = scanner.socket.stick / "images" / ".pi-scan-previews"
+    folder.mkdir()
+    (folder / "0000.jpg").write_bytes(b"made for the screen")
+    (folder / "notes.txt").write_bytes(b"not from Pi Scan")
+    scanner.start()
+    kept = scanner.socket.place / "images" / ".pi-scan-previews"
+    assert [path.name for path in kept.iterdir()] == ["notes.txt"]
 
 
 def test_a_program_that_was_closed_starts_with_the_stick_that_is_still_there(scanner):

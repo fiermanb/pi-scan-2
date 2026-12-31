@@ -22,17 +22,17 @@ that boundary.
 - Two cameras, prepared as described in `CAMERAS.md`, with their USB cables.
 - One USB stick or card reader for the scans. Pi Scan requires exactly one
   removable USB volume and will not touch a volume that carries the system.
-- The source distribution of this release, `pi_scan-2.3.6.tar.gz`.
+- The source distribution of this release, `pi_scan-2.3.7.tar.gz`.
 
 On a development machine you need only Python 3.13; the simulator runs without
 any camera, GPIO, or removable media.
 
 ## Which artifact to use
 
-- **Source distribution** (`pi_scan-2.3.6.tar.gz`) for the scanner. It carries
+- **Source distribution** (`pi_scan-2.3.7.tar.gz`) for the scanner. It carries
   `deploy/` and `pyproject.toml`, which the installer needs in order to pull the
   `ui` and `hardware` extras.
-- **Wheel** (`pi_scan-2.3.6-py3-none-any.whl`) for a machine that only needs the
+- **Wheel** (`pi_scan-2.3.7-py3-none-any.whl`) for a machine that only needs the
   simulator, or for the in-field update path described below.
 - **Git checkout** for development.
 
@@ -62,7 +62,7 @@ first start takes a few minutes and ends with the desktop.
 
 On the computer that holds the archive, in the folder of the archive:
 
-    scp pi_scan-2.3.6.tar.gz pi@piscan.local:
+    scp pi_scan-2.3.7.tar.gz pi@piscan.local:
     ssh pi@piscan.local
 
 If the name `piscan.local` is not found, use the network address of the
@@ -75,15 +75,15 @@ the account, and each command runs only when the one before it has succeeded:
 
     sudo apt update &&
     sudo apt full-upgrade -y &&
-    sudo apt install -y libusb-0.1-4 &&
+    sudo apt install -y libusb-0.1-4 libturbojpeg0 &&
     sudo raspi-config nonint do_blanking 1 &&
     wget -O chdkptp.zip "https://app.assembla.com/spaces/bFfcHmwmKr4i4TeJe5cbLr/documents/aX1wo6-LGr76vmbHRh30T_/download/aX1wo6-LGr76vmbHRh30T_" &&
     echo "ae124d83c1f4a47711d55309f35f17e8bdf067ddf8b42370140bf3a53ae41544  chdkptp.zip" | sha256sum -c &&
     sudo unzip -q -o chdkptp.zip -d /opt &&
     sudo ln -sfn /opt/chdkptp-r1528/chdkptp.sh /usr/local/bin/chdkptp &&
     sudo cp /opt/chdkptp-r1528/udev/99-ptp-canon-disable-gphoto.rules /etc/udev/rules.d/ &&
-    tar -xzf pi_scan-2.3.6.tar.gz &&
-    cd pi_scan-2.3.6 &&
+    tar -xzf pi_scan-2.3.7.tar.gz &&
+    cd pi_scan-2.3.7 &&
     sudo sh deploy/install.sh
 
 It updates the system, switches off the blanking of the screen, installs
@@ -164,8 +164,8 @@ Raspberry Pi OS only. It expects:
 
 Then, as the account that uses the desktop:
 
-    tar -xzf pi_scan-2.3.6.tar.gz
-    cd pi_scan-2.3.6
+    tar -xzf pi_scan-2.3.7.tar.gz
+    cd pi_scan-2.3.7
     sudo sh deploy/install.sh
 
 ## What the installer does

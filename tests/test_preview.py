@@ -1,9 +1,10 @@
+import gc
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
 
-from PIL import Image
+from PIL import Image, ImageOps
 
 from pi_scan.domain.capture import CapturePairResult
 from pi_scan.preview import PreviewError, PreviewGenerator
@@ -25,7 +26,6 @@ class PreviewGeneratorTests(TestCase):
             Image.new("RGB", (40, 20), color="white").save(source)
             preview = PreviewGenerator(root / "previews").generate_test(source, side="odd")
             self.assertEqual(preview.path.name, "test-odd.jpg")
-            self.assertEqual(preview.rotation_degrees, 270)
             self.assertEqual((preview.width, preview.height), (20, 40))
 
     def test_a_test_shot_keeps_its_photograph(self) -> None:
@@ -33,11 +33,12 @@ class PreviewGeneratorTests(TestCase):
             root = Path(directory)
             source = root / "source.jpg"
             Image.new("RGB", (40, 20), color="white").save(source)
-            photograph = source.read_bytes()
             generator = PreviewGenerator(root / "previews", maximum_size=(10, 10))
             generator.generate_test(source, side="odd")
             kept = root / "previews" / "test-odd-original.jpg"
-            self.assertEqual(kept.read_bytes(), photograph)
+            photograph = kept.read_bytes()
+            with Image.open(kept) as opened:
+                self.assertEqual(ImageOps.exif_transpose(opened).size, (20, 40))
             self.assertFalse(source.exists())
 
             # A photograph that cannot be read leaves the earlier one in its place.
@@ -60,7 +61,7 @@ class PreviewGeneratorTests(TestCase):
             pair = generator.generate(capture)
             self.assertEqual(pair.even.photograph, capture.even_files[0])
             self.assertEqual(pair.odd.photograph, capture.odd_files[0])
-            self.assertEqual((pair.even.page_size, pair.odd.page_size), ((200, 400),) * 2)
+            self.assertEqual((pair.even.page_size, pair.odd.page_size), ((400, 200),) * 2)
 
             shots, colours = {}, {"even": (200, 0, 0), "odd": (0, 0, 200)}
             for side, colour in colours.items():
@@ -106,7 +107,6 @@ class PreviewGeneratorTests(TestCase):
                     with self.subTest(side=side, camera=camera):
                         self.assertEqual(shots[side].path.name, wanted.path.name)
                         self.assertEqual(shots[side].page, wanted.page)
-                        self.assertEqual(shots[side].rotation_degrees, wanted.rotation_degrees)
                         self.assertEqual((shots[side].width, shots[side].height), (40, 80))
                         with (
                             Image.open(shots[side].path) as actual,
@@ -147,17 +147,30 @@ class PreviewGeneratorTests(TestCase):
             with self.assertRaisesRegex(PreviewError, "swap"):
                 generator.swap_tests({"even": preview})
 
-    def test_rotates_even_and_odd_pages_and_bounds_dimensions(self) -> None:
+    def test_bounds_dimensions_and_keeps_the_pictures_of_the_last_pair(self) -> None:
         with TemporaryDirectory() as directory:
             root = Path(directory)
             generator = PreviewGenerator(root / "previews", maximum_size=(100, 100))
+            generator.directory.mkdir()
+            for name in ("0098.jpg", "10000.jpg", "test-even.jpg"):
+                (generator.directory / name).write_bytes(b"earlier")
             previews = generator.generate(capture_result(root))
-            self.assertEqual((previews.even.width, previews.even.height), (50, 100))
-            self.assertEqual((previews.odd.width, previews.odd.height), (50, 100))
-            self.assertEqual(previews.even.rotation_degrees, 90)
-            self.assertEqual(previews.odd.rotation_degrees, 270)
+            self.assertEqual((previews.even.width, previews.even.height), (100, 50))
+            self.assertEqual((previews.odd.width, previews.odd.height), (100, 50))
+            self.assertEqual(
+                {path.name for path in generator.directory.iterdir()},
+                {"0000.jpg", "0001.jpg", "test-even.jpg"},
+            )
             self.assertTrue(previews.even.path.exists())
             self.assertTrue(previews.odd.path.exists())
+
+    def test_a_folder_of_its_own_lasts_as_long_as_the_generator(self) -> None:
+        generator = PreviewGenerator()
+        directory = generator.directory
+        self.assertTrue(directory.is_dir())
+        del generator
+        gc.collect()
+        self.assertFalse(directory.exists())
 
     def test_rejects_corrupt_capture(self) -> None:
         with TemporaryDirectory() as directory:

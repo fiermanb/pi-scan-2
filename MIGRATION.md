@@ -39,6 +39,9 @@ appliance checkout.
   button Keep focus does what Next did
   on the focus screen of 1.5. It is offered only while both cameras are still locked at the zoom
   in use.
+- The pages are stored upright, without loss of quality. A photograph whose size is not a whole
+  number of JPEG blocks only receives the mark (EXIF orientation) by which programs turn it. 1.5 turned only the pictures on its
+  screen and stored the photographs lying down.
 - As in 1.5, two fingers enlarge the pages, one finger moves them, and the buttons `+`, `-` and
   `0` stand beside them. The double tap is new, and so are the bounds: a page is not made
   smaller than its place, nor larger than twice its original pixels, nor moved out of its place.

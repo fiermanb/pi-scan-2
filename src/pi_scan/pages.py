@@ -12,8 +12,6 @@ from PIL import Image, ImageOps
 # Each graphics chip that runs Kivy takes textures of this size.
 TILE_SIZE = 2048
 
-_TURNS = {"even": Image.Transpose.ROTATE_90, "odd": Image.Transpose.ROTATE_270}
-
 
 @dataclass(frozen=True, slots=True)
 class PageTile:
@@ -33,13 +31,13 @@ class PageTile:
 
 
 def read_tiles(photograph: Path, side: str, number: int) -> Iterator[PageTile]:
-    """The upright page, first at half its resolution and then in full.
+    """The page, first at half its resolution and then in full.
 
     A chip that reduces the full page to less than half of its size skips pixels.
     """
     # The file is closed before the picture is decoded, so that the disk can be ejected.
     with Image.open(io.BytesIO(photograph.read_bytes())) as opened:
-        page = ImageOps.exif_transpose(opened).convert("RGB").transpose(_TURNS[side])
+        page = ImageOps.exif_transpose(opened).convert("RGB")
     for resolution, image in ((0.5, page.reduce(2)), (1.0, page)):
         width, height = image.size
         boxes = [
