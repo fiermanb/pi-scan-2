@@ -11,6 +11,7 @@ from pi_scan.application import PiScanApplication
 
 class ApplicationCommand(StrEnum):
     INITIALIZE = "initialize"
+    CONTINUE_BOOK = "continue_book"
     TEST_CAMERAS = "test_cameras"
     PREPARE = "prepare"
     KEEP_FOCUS = "keep_focus"

@@ -193,10 +193,15 @@ class PiScanApplication:
                 "even_shutter": self.configuration.camera(pair.even.identity.identifier).shutter,
                 "odd_shutter": self.configuration.camera(pair.odd.identity.identifier).shutter,
                 "next_even_page": self.session.next_even_page,
+                "book": self.image_directory.name,
             },
         )
         self._emit_state()
         return self.session
+
+    def continue_book(self) -> ScannerSession:
+        """Go on in the same folder, which is the only one that this application has."""
+        return self.initialize()
 
     def _use_saved_sides(self, cameras: Collection[SessionCamera]) -> None:
         """Give the cameras the sides that the scanner remembers for exactly these two."""

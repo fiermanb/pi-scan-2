@@ -34,7 +34,7 @@ LF line endings so Linux deployment files remain executable after Windows develo
 
 ## Release decisions
 
-- Release version selected: `2.3.13`.
+- Release version selected: `2.4.0`.
 - Keep CHDK support mandatory in hardware mode.
 - Review `MIGRATION.md`, `CHANGELOG.md`, and the physical-hardware limitation text.
 - Review the complete Git diff before staging.
@@ -63,8 +63,10 @@ internal cache, so repeat on the hardware:
 - Exchange the scan disk for a copy during a book. The copy must stay unchanged.
 - Select Switch left and right, restart, and begin with an empty scan disk and with one that has
   the old sides. The pages must be upright and on the right sides both times.
-- Select Done and then Begin scanning without taking the disk out. The page numbers must go on.
+- Select Done and then New book without taking the disk out. A new folder must begin with page 0.
   Select Done, take the disk out, and check on a computer that it reports no errors.
+- Select Done and then Continue last book. The page numbers must go on in the same folder.
+- Close Pi Scan during a book and start it again. The same book must go on.
 - Open a stored pair on a computer. Both pages must be upright, also in the folder view.
 - Leave the cameras idle for a quarter of an hour after a book, then scan the next one with Keep
   focus. Its pages must be as sharp as those of the first book.

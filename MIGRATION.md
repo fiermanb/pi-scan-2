@@ -23,11 +23,11 @@ appliance checkout.
   entirely with `--no-gphoto`. A session never mixes the two backends.
 - Hardware mode requires exactly one removable filesystem on the USB bus with one absolute
   mount point. Volumes mounted at system paths are never eligible.
-  Captures are stored under its `images` directory; configuration and diagnostics remain on
-  that removable volume.
+  Captures are stored in a directory for each book, `book_<date>_<number>`; configuration and
+  diagnostics remain on that removable volume.
 - Each camera must return a JPEG for the scanner preview; supported RAW files remain optional
   sidecars. Invalid, unsupported, symlinked, or RAW-only results are rejected before commit.
-- Managed `images`, `debug`, preview, configuration, and event-log paths on removable media may
+- Managed `debug`, preview, configuration, and event-log paths on removable media may
   not be symbolic links and must have the expected directory or regular-file type.
 - Pages, settings and CHDK logs are completely on the disk before the screen reports them. 1.5
   left the writing to the operating system, which can take half a minute.

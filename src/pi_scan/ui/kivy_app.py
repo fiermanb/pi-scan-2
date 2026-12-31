@@ -304,7 +304,7 @@ def create_app(
                 self._make_screen(
                     UiScreen.STORAGE_EXCHANGED,
                     "This is not the storage that Pi Scan began with. Nothing was written to it.\n"
-                    "Select Begin scanning to use it with its own page numbers and settings.",
+                    "Select Begin scanning to use it.",
                     (("Begin scanning", ApplicationCommand.INITIALIZE),),
                 )
             )
@@ -312,7 +312,10 @@ def create_app(
                 self._make_screen(
                     UiScreen.START_FAILED,
                     "Pi Scan could not start. Correct the problem named above, then try again.",
-                    (("Try again", ApplicationCommand.INITIALIZE),),
+                    (
+                        ("Try again", ApplicationCommand.INITIALIZE),
+                        ("Continue last book", ApplicationCommand.CONTINUE_BOOK),
+                    ),
                 )
             )
             self.manager.add_widget(self._make_preparation_screen())
@@ -343,7 +346,8 @@ def create_app(
                     UiScreen.COMPLETE,
                     "The storage can now be removed, or stay for the next book.",
                     (
-                        ("Begin scanning", ApplicationCommand.INITIALIZE),
+                        ("New book", ApplicationCommand.INITIALIZE),
+                        ("Continue last book", ApplicationCommand.CONTINUE_BOOK),
                         ("Turn off cameras", ApplicationCommand.TURN_OFF_CAMERAS),
                     ),
                     closable=True,
@@ -546,7 +550,7 @@ def create_app(
             self.manager.current = state.screen.value
             camera_text = f"Even: {state.even_camera or '-'}    Odd: {state.odd_camera or '-'}"
             page = state.next_even_page
-            page_text = "" if page is None else f"\nNext pages: {page}, {page + 1}"
+            page_text = "" if page is None else f"\n{state.book}: next pages {page}, {page + 1}"
             error_text = f"\nError: {state.error}" if state.error else ""
             warning_text = f"\nWarning: {state.warning}" if state.warning else ""
             signal = state.page_signal if state.screen is UiScreen.CAPTURE else None
@@ -556,6 +560,7 @@ def create_app(
             self._show_pages(state)
             controls = {
                 ApplicationCommand.INITIALIZE: state.can_initialize,
+                ApplicationCommand.CONTINUE_BOOK: state.can_continue_book,
                 ApplicationCommand.TURN_OFF_CAMERAS: state.can_turn_off_cameras,
                 ApplicationCommand.APPLY_UPDATE: state.can_apply_update,
                 ApplicationCommand.PREPARE: state.can_prepare,

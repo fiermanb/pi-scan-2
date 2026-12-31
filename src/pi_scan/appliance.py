@@ -37,6 +37,7 @@ from pi_scan.domain.session import CameraSetup, SessionCamera, SessionState
 from pi_scan.events import ApplicationEvent, EventKind, JsonValue, program_output
 from pi_scan.sides import SavedSides
 from pi_scan.storage import (
+    BookFolders,
     RemovableStorage,
     StorageCapacityGuard,
     StorageError,
@@ -214,6 +215,7 @@ class ApplianceRuntime:
     storage: RemovableStorage
     volume: StorageVolume
     mark: StorageMark
+    books: BookFolders
     configuration_path: Path
     diagnostics_path: Path
     update_package: UpdatePackage | None = None
@@ -303,6 +305,14 @@ class HardwareApplication:
         self._closed = False
 
     def initialize(self):
+        """Begin a new book, or go on with one that was interrupted."""
+        return self._start("initialize")
+
+    def continue_book(self):
+        """Go on with the book that was finished last."""
+        return self._start("continue_book", continue_last=True)
+
+    def _start(self, operation: str, *, continue_last: bool = False):
         """Find the scan media and both cameras.
 
         A start that failed may be repeated, and a finished book may be followed by the
@@ -315,7 +325,7 @@ class HardwareApplication:
         session = None if self.runtime is None else self.runtime.application.session
         if session is not None and session.state is not SessionState.COMPLETE:
             raise ApplianceStartupError("hardware application is already initialized")
-        with self._failure_reported("initialize"):
+        with self._failure_reported(operation):
             selected = self.waiter.wait(timeout=self.storage_timeout)
             # create_appliance ejects the media itself when it fails.
             self._end_session()
@@ -333,6 +343,7 @@ class HardwareApplication:
                 sleeper=self.sleeper,
                 earlier=self._setup,
                 saved_sides=self.saved_sides,
+                continue_last=continue_last,
             )
         return self.runtime.application.initialize()
 
@@ -393,7 +404,9 @@ class HardwareApplication:
             )
         )
         with self._failure_reported("finish"):
-            self._current_runtime().eject()
+            runtime = self._current_runtime()
+            runtime.books.finish(application.image_directory)
+            runtime.eject()
         return application.finish()
 
     def configure_camera(
@@ -527,11 +540,13 @@ def create_appliance(
     sleeper: Callable[[float], None] = sleep,
     earlier: CameraSetup | None = None,
     saved_sides: SavedSides | None = None,
+    continue_last: bool = False,
 ) -> ApplianceRuntime:
     """Mount one removable volume and construct the physical-camera application.
 
     Settings that the volume does not hold are those of the earlier session, if any. The
-    saved sides, if any, go before those of the volume.
+    saved sides, if any, go before those of the volume. An unfinished book on the
+    volume goes on, or else a new one begins, unless the last one is to be continued.
     """
     if selected_volume is None:
         volumes = storage.discover()
@@ -553,36 +568,37 @@ def create_appliance(
         if not root.is_absolute():
             raise StorageError(f"removable storage mount point is not absolute: {root}")
         write_probe(root)
-        image_directory = root / "images"
+        books = BookFolders(root)
         configuration_path = root / "pi-scan.conf"
         diagnostics_path = root / "debug" / "events.jsonl"
         error_log_path = root / "debug" / "error.log"
         mark = StorageMark(root / "debug" / "session.txt")
         managed_paths = (
-            image_directory,
             configuration_path,
             diagnostics_path.parent,
             diagnostics_path,
             error_log_path,
             mark.path,
+            books.note,
         )
         for managed_path in managed_paths:
             if managed_path.is_symlink():
                 raise StorageError(
                     f"managed removable-media path is a symbolic link: {managed_path}"
                 )
-        managed_directories = (image_directory, diagnostics_path.parent)
-        for managed_directory in managed_directories:
-            if managed_directory.exists() and not managed_directory.is_dir():
-                raise StorageError(
-                    f"managed removable-media path is not a directory: {managed_directory}"
-                )
-            managed_directory.mkdir(parents=True, exist_ok=True)
-            if not managed_directory.is_dir():
-                raise StorageError(
-                    f"managed removable-media path is not a directory: {managed_directory}"
-                )
-        for managed_file in (configuration_path, diagnostics_path, error_log_path, mark.path):
+        managed_directory = diagnostics_path.parent
+        if managed_directory.exists() and not managed_directory.is_dir():
+            raise StorageError(
+                f"managed removable-media path is not a directory: {managed_directory}"
+            )
+        managed_directory.mkdir(parents=True, exist_ok=True)
+        for managed_file in (
+            configuration_path,
+            diagnostics_path,
+            error_log_path,
+            mark.path,
+            books.note,
+        ):
             if managed_file.exists() and not managed_file.is_file():
                 raise StorageError(
                     f"managed removable-media path is not a regular file: {managed_file}"
@@ -594,7 +610,8 @@ def create_appliance(
             else settings
         )
         mark.write()
-        _remove_stored_pictures(image_directory / ".pi-scan-previews")
+        image_directory = books.begin(continue_last=continue_last)
+        _remove_stored_pictures(root / "images" / ".pi-scan-previews")
         chdk = chdk_transport or ChdkPtpTransport()
         events = EventFanout(
             (
@@ -642,6 +659,7 @@ def create_appliance(
             storage,
             volume,
             mark,
+            books,
             configuration_path,
             diagnostics_path,
             update_package=update_package,

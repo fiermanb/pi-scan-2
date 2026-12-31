@@ -128,13 +128,14 @@ There should be two entries, each with a different non-`nil` serial number.
 
 Put the scan disk in its reader before beginning. Pi Scan accepts exactly one removable USB filesystem and will not select the boot disk or a volume mounted at a system location. It creates these items on the scan disk:
 
-* `images/` for numbered JPEG and optional RAW files
+* `book_<date>_<number>/` for each book, for example `book_2026-12-31_01/`, with numbered JPEG and optional RAW files
 * `pi-scan.conf` for camera sides, zoom, and shutter choices
 * `debug/error.log` for a readable error history
 * `debug/events.jsonl` for detailed machine-readable events
+* `debug/book.txt`, which names the last book and tells whether it is finished
 * `debug/session.txt`, by which Pi Scan recognizes the disk that it began with
 
-Existing numbered images are left alone. A new session continues with the next even page number, so a book can be scanned over more than one session as long as its files remain on the disk.
+Every book has its own folder, in which the pages count from `0000`. The number in its name counts the books of that day, and the folder appears when the first pages are stored. A book ends with Done. If Pi Scan stops before that, the next start goes on in the same folder after its last page. Folders that are already on the disk are left alone, also the folder `images` of earlier versions.
 
 Before each step Pi Scan checks that the disk it began with is still in its place. It writes nothing to another disk, not even to one with the same name or to a copy. [The Disk Was Pulled Out or Exchanged](#the-disk-was-pulled-out-or-exchanged) describes how to go on.
 
@@ -154,7 +155,7 @@ Pi Scan waits for the scan disk, verifies that it can write to it, and then sear
 ### Scanning Steps
 
 1. Insert the scan disk and turn on both cameras. Wait for CHDK to finish booting before connecting them if that is what their boot method requires.
-2. Start Pi Scan if it is not open yet. Check that it shows two different cameras, and the number of the next pages that you expect: on a disk with earlier scans it continues after the last page.
+2. Start Pi Scan if it is not open yet. Check that it shows two different cameras, and the folder of the book with the number of its next pages: 0 for a new book, or the number after the last page of a book that was not finished.
 3. Assign the cameras to the odd and even pages. Test Even and Test Odd take a test photograph and show it above the buttons of that camera; `3` does so with both cameras at once. If the pages appear upside down and on the wrong side, select Switch left and right before focusing, and the test photographs change sides with them. The scanner remembers the sides by the serial numbers of the cameras, also after a restart and with another scan disk. Select the button again only after the cameras themselves have changed places.
 4. Adjust zoom and shutter speed if necessary. Below each page, `<` chooses the previous value and `>` the next one. Take another test photograph to see the result, and enlarge it to judge it by its original pixels. The chosen values are saved when the next test photograph is taken, when a button of the bottom row is used, or when Pi Scan closes. Test photographs do not consume page numbers, so this is the right time to experiment.
 5. Put two pages with plenty of printed detail against the glass and focus the cameras. The lenses go in and out once, so that a camera that has been on for a long time also focuses correctly. Pi Scan then autofocuses once and locks the focus, for this book and for the next ones. If a camera finds nothing to focus on, for example because the glass is empty, the screen names it. Place printed pages against the glass and select Focus cameras again. Keep focus goes on with the lens as it stands, which usually gives blurred pages.
@@ -163,7 +164,7 @@ Pi Scan waits for the scan disk, verifies that it can write to it, and then sear
 8. Turn the page while the images are being processed. Check the first few pairs carefully and keep checking at intervals, because a camera that has shifted is otherwise not discovered until the book is finished.
 9. Use Rescan if the previous pair is blurred, obstructed, or otherwise wrong. The old pair is kept unless its replacement is completely written.
 10. Select Done, or press `5`, when the book is finished. Pi Scan writes everything to the scan disk, closes it, and then shows that the disk can be removed. Do not pull the disk out before that message: a pair that is being taken at that moment is lost, and a computer may afterwards ask to check the disk for errors.
-11. For the next book leave the scan disk in or insert another one, and select Begin scanning, or press Enter or `1`; then continue with step 2. The cameras stay set up, as [The Next Book](#the-next-book) describes. On the same disk the page numbers go on after the last page, in the same folder. The same screen has buttons that turn off the cameras and close Pi Scan.
+11. For the next book leave the scan disk in or insert another one, and select New book, or press Enter or `1`; then continue with step 2. The cameras stay set up, as [The Next Book](#the-next-book) describes. Continue last book, or `3`, goes on with the last book on the inserted disk instead, for example to focus again or to change the shutter speed halfway through a book. The same screen has buttons that turn off the cameras and close Pi Scan.
 
 The colours of CHDK cameras are set by their white balance. `PI_SCAN_WHITE_BALANCE` in `/etc/default/pi-scan` is `auto` unless it is changed: white paper is then white under most lamps, but the colours can differ a little from page to page. `daylight`, `tungsten` and `fluorescent` are fixed and keep all pages equal; use the one with which white paper looks white under your lamp.
 
@@ -232,8 +233,8 @@ Without the disk the next step fails with the message that the storage is not in
 
 If another disk is in its place, Pi Scan writes nothing to it and shows the message `This is not the storage that Pi Scan began with`. There are two ways to go on:
 
-* To use the other disk, select Begin scanning, or press Enter or `1`. Its own page numbers apply, and its own settings if it has them.
-* To go on with the first disk, exchange the two again and then select Begin scanning. The page numbers continue after its last page.
+* To use the other disk, select Begin scanning, or press Enter or `1`. It gets a new book, or goes on with its own unfinished one, and its own settings are used if it has them.
+* To go on with the first disk, exchange the two again and then select Begin scanning. The book goes on after its last page.
 
 Either way select Prepare again. The focus can be kept, as for [the next book](#the-next-book). When Pi Scan is closed instead, it does not eject the other disk.
 
@@ -253,7 +254,7 @@ A wrong value in `/etc/default/pi-scan` is named there. The newest file in `~/.k
 
 ### Pi Scan Stops Unexpectedly
 
-Keep the scan disk inserted and copy `debug/error.log` and `debug/events.jsonl` before starting over. Existing published page pairs remain intact. Temporary or recovery files are also retained when deleting them would risk losing the only copy of an image. They are in hidden folders named `images/.pi-scan-capture-...`; after an interrupted rescan the folder `backups` in one of these can hold the old pages. Once the pages of the book are complete, these folders can be deleted.
+Keep the scan disk inserted and copy `debug/error.log` and `debug/events.jsonl` before starting over. Existing published page pairs remain intact. Temporary or recovery files are also retained when deleting them would risk losing the only copy of an image. They are in the folder of the book, in hidden folders named `.pi-scan-capture-...`; after an interrupted rescan the folder `backups` in one of these can hold the old pages. Once the pages of the book are complete, these folders can be deleted.
 
 ## Updating
 
@@ -262,6 +263,11 @@ To update a scanner, run the installer of the new release over the old one, as d
 Installing an update from removable media runs code from that media. Pi Scan therefore never installs it silently. Only accept an update from a source you trust.
 
 ## Version Notes
+
+### 2.4.0
+
+* Every book gets its own folder, with pages that count from 0
+* The last book can be continued after Done
 
 ### 2.3.13
 

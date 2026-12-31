@@ -18,9 +18,13 @@ SCREEN_DIGITS: dict[UiScreen, dict[str, tuple[ApplicationCommand, ...]]] = {
     UiScreen.COMPLETE: {
         "1": (ApplicationCommand.INITIALIZE,),
         "2": (ApplicationCommand.TURN_OFF_CAMERAS,),
+        "3": (ApplicationCommand.CONTINUE_BOOK,),
     },
     UiScreen.STORAGE_EXCHANGED: {"1": (ApplicationCommand.INITIALIZE,)},
-    UiScreen.START_FAILED: {"1": (ApplicationCommand.INITIALIZE,)},
+    UiScreen.START_FAILED: {
+        "1": (ApplicationCommand.INITIALIZE,),
+        "3": (ApplicationCommand.CONTINUE_BOOK,),
+    },
     UiScreen.PREPARATION: {
         "1": (ApplicationCommand.PREPARE,),
         # 1.5 offered the media update as "2" on the screen before the cameras.
@@ -53,6 +57,7 @@ SCREEN_DIGITS: dict[UiScreen, dict[str, tuple[ApplicationCommand, ...]]] = {
 
 _PERMISSIONS: dict[ApplicationCommand, str] = {
     ApplicationCommand.INITIALIZE: "can_initialize",
+    ApplicationCommand.CONTINUE_BOOK: "can_continue_book",
     ApplicationCommand.TEST_CAMERAS: "can_test_cameras",
     ApplicationCommand.PREPARE: "can_prepare",
     ApplicationCommand.KEEP_FOCUS: "can_keep_focus",

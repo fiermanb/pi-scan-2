@@ -166,6 +166,7 @@ class ScannerViewState:
     odd_shutter: str = "1/15"
     even_test_preview: Picture | None = None
     odd_test_preview: Picture | None = None
+    book: str | None = None
     next_even_page: int | None = None
     last_even_page: int | None = None
     last_odd_page: int | None = None
@@ -178,6 +179,7 @@ class ScannerViewState:
     update_version: str | None = None
     closing: bool = False
     can_initialize: bool = False
+    can_continue_book: bool = False
     can_test_cameras: bool = False
     can_prepare: bool = False
     can_keep_focus: bool = False
@@ -225,6 +227,7 @@ class ScannerViewState:
 
 _FOCUS = "focus"
 _CAMERA_COMPONENTS = frozenset({"chdk", "gphoto2", _FOCUS})
+_STARTS = frozenset({ApplicationCommand.INITIALIZE.value, ApplicationCommand.CONTINUE_BOOK.value})
 _PHOTOGRAPHING = frozenset({ApplicationCommand.CAPTURE.value, ApplicationCommand.RESCAN.value})
 
 
@@ -353,6 +356,7 @@ class ScannerViewModel:
                 status=event.message,
                 error=_optional_string(event.details.get("error")),
                 warning=state.warning,
+                can_continue_book=state.can_continue_book,
             )
         elif event.kind is EventKind.STORAGE_EXCHANGED:
             # Only a new start reads the page numbers and the settings of the other media.
@@ -371,7 +375,11 @@ class ScannerViewModel:
             before = (
                 state
                 if event.details.get("again") is True
-                else ScannerViewState(screen=UiScreen.START, update_version=state.update_version)
+                else ScannerViewState(
+                    screen=UiScreen.START,
+                    update_version=state.update_version,
+                    can_continue_book=state.can_continue_book,
+                )
             )
             state = replace(
                 before,
@@ -392,6 +400,7 @@ class ScannerViewModel:
                 odd_shutter=_optional_string(event.details.get("odd_shutter")) or "1/15",
                 even_test_preview=self._picture(event, "even_test_preview", "even_"),
                 odd_test_preview=self._picture(event, "odd_test_preview", "odd_"),
+                book=_optional_string(event.details.get("book")),
                 next_even_page=_optional_int(
                     event.details.get("next_even_page"), state.next_even_page
                 ),
@@ -431,7 +440,11 @@ class ScannerViewModel:
         elif event.kind is EventKind.STATE_CHANGED:
             scanner_state = _optional_string(event.details.get("state")) or "unknown"
             if scanner_state == "complete":
-                state = _without_the_book(state)
+                pages = _optional_int(event.details.get("next_even_page"), 0)
+                state = replace(
+                    _without_the_book(state),
+                    can_continue_book=bool(pages) or state.can_continue_book,
+                )
             else:
                 state = replace(
                     state,
@@ -481,8 +494,12 @@ class ScannerViewModel:
             state = replace(state, status=event.message, error=error)
             if event.details.get("operation") in _PHOTOGRAPHING:
                 state = replace(state, page_signal=None)
-            if event.details.get("operation") == ApplicationCommand.INITIALIZE.value:
-                state = replace(state, screen=UiScreen.START_FAILED, can_initialize=True)
+            if event.details.get("operation") in _STARTS:
+                state = replace(
+                    state,
+                    screen=UiScreen.START_FAILED,
+                    can_initialize=True,
+                )
         self.state = state
 
     def _warning_with(self, component: str | None, message: str | None) -> str | None:

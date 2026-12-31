@@ -72,7 +72,9 @@ class CaptureCoordinator:
         if even_page < 0 or even_page % 2:
             raise ValueError("even_page must be a non-negative even number")
 
-        image_directory.mkdir(parents=True, exist_ok=True)
+        if not image_directory.is_dir():
+            image_directory.mkdir(parents=True, exist_ok=True)
+            self._directory_sync(image_directory.parent)
         staging = image_directory / f".pi-scan-capture-{uuid4().hex}"
         staging.mkdir()
         cameras = {"even": self.even_camera, "odd": self.odd_camera}

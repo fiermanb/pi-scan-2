@@ -94,6 +94,19 @@ class InputControllerTests(TestCase):
         self.assertTrue(InputController().handle_key("enter", all_enabled))
         self.assertEqual(all_enabled.commands, [ApplicationCommand.PREPARE])
 
+    def test_enter_begins_a_new_book_and_3_continues_the_last(self) -> None:
+        for screen in (UiScreen.COMPLETE, UiScreen.START_FAILED):
+            state = ScannerViewState(screen=screen, can_initialize=True, can_continue_book=True)
+            for key, command in (
+                ("enter", ApplicationCommand.INITIALIZE),
+                ("1", ApplicationCommand.INITIALIZE),
+                ("3", ApplicationCommand.CONTINUE_BOOK),
+            ):
+                with self.subTest(screen=screen, key=key):
+                    view_model = FakeViewModel(state)
+                    self.assertTrue(InputController().handle_key(key, view_model))
+                    self.assertEqual(view_model.commands, [command])
+
     def test_enter_keeps_a_focus_that_is_there_and_f_focuses_again(self) -> None:
         state = ScannerViewState(
             screen=UiScreen.FOCUS_CHOICE, can_keep_focus=True, can_focus=True, can_switch_sides=True

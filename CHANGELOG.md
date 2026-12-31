@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.4.0
+
+- Every book gets its own folder on the scan disk, named `book_<date>_<number>`, for example
+  `book_2026-12-31_01`. The pages in it count from `0000`. Existing `images` folders are left as
+  they are.
+- Done ends a book. A book that was interrupted before that, by a failure or a restart, goes on
+  in its own folder.
+- The screen after Done has the buttons New book and Continue last book.
+- The screen shows the folder of the book with the numbers of its next pages.
+
 ## 2.3.13
 
 - After a pair has been stored, the scanning screen shows `Ready for the next photograph` until

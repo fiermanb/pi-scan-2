@@ -1,6 +1,7 @@
 import json
 import re
 from dataclasses import replace
+from datetime import date
 from pathlib import Path
 from time import monotonic, sleep
 from unittest.mock import patch
@@ -39,6 +40,7 @@ from pi_scan.storage import (
     StorageWaitCancelled,
     StorageWaiter,
 )
+from pi_scan.storage.books import BookFolders
 from pi_scan.update import UpdateError
 from pi_scan.viewmodel import ScannerViewModel, UiEventBridge, UiScreen
 
@@ -92,7 +94,8 @@ def test_appliance_mounts_storage_and_builds_chdk_camera_pair(tmp_path):
     session = runtime.application.initialize()
     assert session.cameras.even.identity.backend == "chdk"
     assert session.cameras.odd.identity.backend == "chdk"
-    assert runtime.application.image_directory.is_dir()
+    assert runtime.application.image_directory == tmp_path / new_book()
+    assert not (tmp_path / new_book()).exists()
     records = [
         json.loads(line)
         for line in runtime.diagnostics_path.read_text(encoding="utf-8").splitlines()
@@ -335,7 +338,7 @@ def test_multiply_mounted_storage_is_rejected_and_ejected(tmp_path):
 
 @pytest.mark.parametrize(
     "managed_name",
-    ["images", "pi-scan.conf", "debug", "events.jsonl", "session.txt"],
+    ["pi-scan.conf", "debug", "events.jsonl", "session.txt", "book.txt"],
 )
 def test_symbolic_link_managed_path_is_rejected_and_ejected(tmp_path, managed_name):
     class TrackingStorage(FakeRemovableStorage):
@@ -361,10 +364,12 @@ def test_symbolic_link_managed_path_is_rejected_and_ejected(tmp_path, managed_na
     assert storage.ejected
 
 
-@pytest.mark.parametrize("invalid_path", ["images", "debug/events.jsonl", "debug/session.txt"])
+@pytest.mark.parametrize(
+    "invalid_path", ["debug", "debug/events.jsonl", "debug/session.txt", "debug/book.txt"]
+)
 def test_wrong_managed_path_type_is_rejected_and_ejected(tmp_path, invalid_path):
     path = tmp_path / invalid_path
-    if path.name == "images":
+    if invalid_path == "debug":
         path.write_bytes(b"not a directory")
     else:
         path.mkdir(parents=True)
@@ -695,12 +700,11 @@ def test_the_next_book_goes_to_the_stick_that_is_inserted_then(tmp_path):
     assert hardware.turn_off_cameras() == ("canon-2", "canon-1")
 
     socket.insert(tmp_path / "second")
-    (tmp_path / "second" / "images").mkdir()
-    (tmp_path / "second" / "images" / "0007.jpg").write_bytes(b"an earlier book")
+    unfinished = a_book(tmp_path / "second", "book_2026-01-02_03", "open", "0007.jpg")
     second = hardware.initialize()
     assert first.state.value == "complete"
     assert second.state.value == "new"
-    assert second.image_directory == tmp_path / "second" / "images"
+    assert second.image_directory == unfinished
     assert second.next_even_page == 8
     hardware.finish()
     assert socket.ejections == 2
@@ -961,6 +965,20 @@ class SharedPlace(FakeRemovableStorage):
         super().__init__([replace(volume, mount_points=())])
 
 
+def new_book(number=1):
+    return f"book_{date.today().isoformat()}_{number:02d}"
+
+
+def a_book(stick, name, state, *pages):
+    """A book that was scanned earlier, and the note that tells whether it is finished."""
+    (stick / name).mkdir(parents=True)
+    for page in pages:
+        (stick / name / page).write_bytes(b"an earlier book")
+    (stick / "debug").mkdir()
+    (stick / "debug" / "book.txt").write_text(f"{name} {state}\n", encoding="ascii")
+    return stick / name
+
+
 def files_of(folder):
     return {
         path.relative_to(folder).as_posix(): path.read_bytes() if path.is_file() else None
@@ -989,10 +1007,7 @@ def exchange(tmp_path):
             return [event.kind.value for event in self.events]
 
     exchange = Exchange()
-    (exchange.second / "images").mkdir(parents=True)
-    for page in ("0000.jpg", "0001.jpg"):
-        (exchange.second / "images" / page).write_bytes(b"another book")
-    (exchange.second / "debug").mkdir()
+    a_book(exchange.second, "book_2026-01-02_03", "open", "0000.jpg", "0001.jpg")
     (exchange.second / "debug" / "session.txt").write_text("0123456789abcdef\n", encoding="ascii")
     (exchange.second / "pi-scan.conf").write_text(
         '{"canon-2": {"position": "even", "zoom": "8"}, "canon-1": {"position": "odd"}}',
@@ -1064,7 +1079,7 @@ def test_a_book_goes_on_with_the_stick_that_was_put_back(exchange):
     assert hardware.capture().even_page == 2
     hardware.finish()
     assert socket.ejected == [("first", "/dev/fake2")]
-    pages = {path.name for path in (exchange.first / "images").glob("*.jpg")}
+    pages = {path.name for path in (exchange.first / new_book()).glob("*.jpg")}
     assert pages == {"0000.jpg", "0001.jpg", "0002.jpg", "0003.jpg"}
 
 
@@ -1146,8 +1161,8 @@ def test_operator_goes_on_with_an_exchanged_stick_from_the_keyboard(exchange):
         for _ in range(2):
             press(13)
         assert press(32, " ").last_even_page == 2
-        images = exchange.socket.place / "images"
-        assert (images / "0000.jpg").read_bytes() == b"another book"
+        images = exchange.socket.place / "book_2026-01-02_03"
+        assert (images / "0000.jpg").read_bytes() == b"an earlier book"
         assert (images / "0003.jpg").is_file()
     finally:
         runner.shutdown()
@@ -1251,6 +1266,13 @@ def scanner(tmp_path):
             self.hardware.capture()
             return {serial: tuple(page) for serial, *page in self.cameras.pages}
 
+        def books(self):
+            """The pages in the folder of each book."""
+            return {
+                folder.name: sorted(path.name for path in folder.iterdir())
+                for folder in sorted(self.socket.place.glob("book_*"))
+            }
+
         def saved(self):
             path = self.socket.place / "pi-scan.conf"
             return json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
@@ -1300,29 +1322,93 @@ def test_the_next_book_can_go_on_the_same_stick_without_taking_it_out(scanner):
     scanner.hardware.finish()
     assert [volume.mounted for volume in scanner.socket.discover()] == [False]
     assert scanner.start() == FIRST_SETUP
-    assert scanner.events[-1].details["next_even_page"] == 2
+    assert scanner.events[-1].details["next_even_page"] == 0
     assert scanner.prepare()
     scanner.hardware.keep_focus()
     assert scanner.photograph() == FIRST_BOOK
-    assert (scanner.socket.place / "images" / "0003.jpg").is_file()
+    assert scanner.books() == {
+        new_book(1): ["0000.jpg", "0001.jpg"],
+        new_book(2): ["0000.jpg", "0001.jpg"],
+    }
+
+
+def test_the_last_book_can_be_continued(scanner):
+    scanner.hardware.finish()
+    scanner.hardware.continue_book()
+    assert scanner.events[-1].details["next_even_page"] == 2
+    assert scanner.prepare()
+    scanner.hardware.keep_focus()
+    scanner.photograph()
+    assert scanner.books() == {new_book(): ["0000.jpg", "0001.jpg", "0002.jpg", "0003.jpg"]}
+    scanner.hardware.finish()
+    scanner.start()
+    assert scanner.events[-1].details["next_even_page"] == 0
+
+
+def test_only_the_inserted_stick_tells_which_book_was_the_last(scanner):
+    scanner.hardware.finish()
+    scanner.insert("second")
+    with pytest.raises(StorageError, match="no last book"):
+        scanner.hardware.continue_book()
+    assert scanner.events[-1].details["operation"] == "continue_book"
+    assert scanner.start() == FIRST_SETUP
+    assert scanner.events[-1].details["next_even_page"] == 0
+
+
+def test_an_interrupted_book_goes_on_after_a_restart(scanner):
+    scanner.hardware.close()
+    scanner.start_program()
+    scanner.start()
+    assert scanner.events[-1].details["next_even_page"] == 2
+
+
+def test_a_session_without_pages_leaves_no_folder(scanner):
+    scanner.hardware.finish()
+    for _ in range(2):
+        scanner.start()
+        assert scanner.hardware.runtime.application.image_directory.name == new_book(2)
+        scanner.hardware.finish()
+    scanner.start()
+    assert list(scanner.books()) == [new_book()]
+    scanner.hardware.finish()
+    scanner.hardware.continue_book()
+    assert scanner.events[-1].details["next_even_page"] == 2
+
+
+def test_a_stick_that_takes_no_note_can_still_be_ejected(scanner):
+    with patch.object(BookFolders, "_write", side_effect=OSError("input/output error")):
+        scanner.hardware.finish()
+    assert [volume.mounted for volume in scanner.socket.discover()] == [False]
+
+
+@pytest.mark.parametrize("note", ["", "book_2026-01-02_03", "../first open", "\xff open"])
+def test_a_damaged_note_leads_to_a_new_book(tmp_path, note):
+    a_book(tmp_path, "book_2026-01-02_03", "open", "0000.jpg")
+    (tmp_path / "debug" / "book.txt").write_bytes(note.encode("latin-1"))
+    assert BookFolders(tmp_path).begin() == tmp_path / new_book()
+
+
+def test_a_new_book_has_the_number_after_the_highest_of_the_day(tmp_path):
+    (tmp_path / "debug").mkdir()
+    for name in (new_book(2), new_book(11), "book_2001-01-01_40", "images", f"{new_book(50)} copy"):
+        (tmp_path / name).mkdir()
+    assert BookFolders(tmp_path).begin() == tmp_path / new_book(12)
 
 
 def test_the_stick_holds_no_pictures_for_the_screen(scanner):
     scanner.hardware.finish()
     folder = scanner.socket.stick / "images" / ".pi-scan-previews"
-    assert not folder.exists()
-    folder.mkdir()
+    folder.mkdir(parents=True)
     for name in ("0000", "10001", "test-odd", "test-odd-original", "detail-even"):
         (folder / f"{name}.jpg").write_bytes(b"made for the screen")
     scanner.start()
-    images = scanner.socket.place / "images"
-    assert {path.name for path in images.iterdir()} == {"0000.jpg", "0001.jpg"}
+    assert list((scanner.socket.place / "images").iterdir()) == []
 
 
 def test_an_unknown_file_among_the_pictures_for_the_screen_is_left_alone(scanner):
     scanner.hardware.finish()
     folder = scanner.socket.stick / "images" / ".pi-scan-previews"
-    folder.mkdir()
+    folder.mkdir(parents=True)
     (folder / "0000.jpg").write_bytes(b"made for the screen")
     (folder / "notes.txt").write_bytes(b"not from Pi Scan")
     scanner.start()
@@ -1407,7 +1493,7 @@ def test_a_book_goes_on_after_a_camera_was_switched_off_and_on(scanner, names):
     }
     assert scanner.photograph() == FIRST_BOOK
     assert hardware.rescan().even_page == 2
-    pages = sorted(path.name for path in (scanner.socket.place / "images").glob("*.jpg"))
+    pages = sorted(path.name for path in (scanner.socket.place / new_book()).glob("*.jpg"))
     assert pages == ["0000.jpg", "0001.jpg", "0002.jpg", "0003.jpg"]
     assert scanner.saved() == FIRST_SETTINGS
 

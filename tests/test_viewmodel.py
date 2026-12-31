@@ -736,9 +736,34 @@ class ScannerViewModelTests(TestCase):
                 odd_backend="chdk",
                 warning="no pedal",
                 can_initialize=True,
+                can_continue_book=True,
                 can_turn_off_cameras=True,
             ),
         )
+
+    def test_the_last_book_can_be_continued(self) -> None:
+        def after(*events: ApplicationEvent) -> tuple[bool, UiScreen]:
+            *_, state = self.states_after(*self.a_book(), *events)
+            return state.can_continue_book, state.screen
+
+        finished = ApplicationEvent(
+            EventKind.STATE_CHANGED, "complete", {"state": "complete", "next_even_page": 6}
+        )
+        failed = tuple(
+            ApplicationEvent(
+                EventKind.OPERATION_FAILED, "failed", {"operation": name, "error": "no storage"}
+            )
+            for name in ("initialize", "continue_book")
+        )
+        waiting = ApplicationEvent(EventKind.STORAGE_STATUS, "Insert storage")
+        self.assertEqual(after(finished), (True, UiScreen.COMPLETE))
+        for failure in failed:
+            self.assertEqual(after(finished, waiting, failure), (True, UiScreen.START_FAILED))
+        empty = ApplicationEvent(
+            EventKind.STATE_CHANGED, "complete", {"state": "complete", "next_even_page": 0}
+        )
+        self.assertFalse(after(empty)[0])
+        self.assertTrue(after(finished, waiting, *self.a_book(), empty)[0])
 
     def test_a_new_start_begins_without_the_cameras_of_the_previous_one(self) -> None:
         for kind in (EventKind.STORAGE_STATUS, EventKind.DISCOVERY_STARTED):
