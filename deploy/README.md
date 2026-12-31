@@ -34,11 +34,11 @@ update that the scan disk carries.
 ## Start from the desktop session
 
 Pi Scan runs as an ordinary program of the desktop session of the scanner account. The reason
-is the scan disk. UDisks lets a program of the active local session mount and power off a
+is the scan disk. UDisks lets a program of the active local session mount and unmount a
 removable disk without a password. For a program outside that session, such as a system
 service or one started over SSH, it asks for the password of an administrator. Pi Scan passes
 `--no-user-interaction`, so ejecting then fails with a message rather than blocking on a
-prompt. Do not solve that with a blanket passwordless mount or power-off rule, or by running
+prompt. Do not solve that with a blanket passwordless mount rule, or by running
 Pi Scan as root.
 
 The desktop entry reads `/etc/default/pi-scan` with the shell, exports the settings, asks Kivy
@@ -57,7 +57,6 @@ them may ask for a password:
     lsblk --json
     udisksctl mount --block-device /dev/YOUR_TEST_PARTITION
     udisksctl unmount --block-device /dev/YOUR_TEST_PARTITION
-    udisksctl power-off --block-device /dev/YOUR_TEST_PARTITION
 
 ## Cameras
 

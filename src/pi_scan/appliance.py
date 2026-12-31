@@ -222,35 +222,29 @@ class ApplianceRuntime:
         return self.volume if self.volume.device_path in attached else None
 
     def eject(self) -> None:
-        """Eject the scan media, forcing the unmount once 1.5's grace period expires."""
+        """Unmount the scan media, by force once 1.5's grace period expires.
+
+        They can then be taken out, or stay for the next book.
+        """
         if self._ejected:
             return
         volume = self.attached_volume() or self.volume
         deadline = self.clock() + self.force_eject_after
-        last_error: StorageError | None = None
         while self.clock() < deadline:
             try:
-                self.storage.eject(volume)
-            except StorageError as error:
-                last_error = error
+                self.storage.unmount(volume)
+            except StorageError:
                 self.sleeper(self.retry_interval)
             else:
                 self._ejected = True
                 return
-        forced_error: StorageError | None = None
         try:
             self.storage.unmount(volume, force=True)
-        except StorageError as error:
-            # An earlier attempt may already have unmounted the filesystem and
-            # failed at the power-off, so the power-off is still owed a try.
-            forced_error = error
-        try:
-            self.storage.eject(volume)
         except StorageError as error:
             raise StorageError(
                 f"could not eject removable storage after {self.force_eject_after:g}s, "
                 f"including a forced unmount: {error}"
-            ) from (forced_error or last_error or error)
+            ) from error
         self._ejected = True
 
 
@@ -643,5 +637,5 @@ def create_appliance(
         )
     except Exception:
         with suppress(StorageError):
-            storage.eject(volume)
+            storage.unmount(volume)
         raise

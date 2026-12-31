@@ -327,8 +327,7 @@ def create_app(
             self.manager.add_widget(
                 self._make_screen(
                     UiScreen.COMPLETE,
-                    "Scans are synchronized. Storage can now be removed safely.\n"
-                    "For the next book insert removable storage and select Begin scanning.",
+                    "The storage can now be removed, or stay for the next book.",
                     (
                         ("Begin scanning", ApplicationCommand.INITIALIZE),
                         ("Turn off cameras", ApplicationCommand.TURN_OFF_CAMERAS),

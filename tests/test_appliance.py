@@ -1,5 +1,6 @@
 import json
 import re
+from dataclasses import replace
 from pathlib import Path
 from time import monotonic, sleep
 from unittest.mock import patch
@@ -100,7 +101,7 @@ def test_appliance_mounts_storage_and_builds_chdk_camera_pair(tmp_path):
     assert records[-1]["kind"] == "state_changed"
     runtime.eject()
     runtime.eject()
-    assert storage.discover() == ()
+    assert [volume.mounted for volume in storage.discover()] == [False]
 
 
 @pytest.mark.parametrize("count", [0, 2])
@@ -245,7 +246,7 @@ def test_startup_failure_ejects_already_mounted_storage(tmp_path):
         def mount(self, volume):
             return mounted_volume(tmp_path)
 
-        def eject(self, volume):
+        def unmount(self, volume, *, force=False):
             self.ejected = True
 
     storage = TrackingStorage([StorageVolume(Path("/dev/fake1"), "exfat")])
@@ -266,7 +267,7 @@ def test_read_only_storage_is_rejected_and_ejected(tmp_path):
                 read_only=True,
             )
 
-        def eject(self, volume):
+        def unmount(self, volume, *, force=False):
             self.ejected = True
 
     storage = TrackingStorage([StorageVolume(Path("/dev/fake1"), "exfat")])
@@ -289,7 +290,7 @@ def test_invalid_mount_point_is_rejected_and_ejected(mount_points, message):
         def mount(self, volume):
             return StorageVolume(Path("/dev/fake1"), "exfat", mount_points=mount_points)
 
-        def eject(self, volume):
+        def unmount(self, volume, *, force=False):
             self.ejected = True
 
     storage = TrackingStorage([StorageVolume(Path("/dev/fake1"), "exfat")])
@@ -309,7 +310,7 @@ def test_multiply_mounted_storage_is_rejected_and_ejected(tmp_path):
                 mount_points=(tmp_path, tmp_path / "second"),
             )
 
-        def eject(self, volume):
+        def unmount(self, volume, *, force=False):
             self.ejected = True
 
     storage = TrackingStorage([StorageVolume(Path("/dev/fake1"), "exfat")])
@@ -329,7 +330,7 @@ def test_symbolic_link_managed_path_is_rejected_and_ejected(tmp_path, managed_na
         def mount(self, volume):
             return mounted_volume(tmp_path)
 
-        def eject(self, volume):
+        def unmount(self, volume, *, force=False):
             self.ejected = True
 
     storage = TrackingStorage([StorageVolume(Path("/dev/fake1"), "exfat")])
@@ -360,7 +361,7 @@ def test_wrong_managed_path_type_is_rejected_and_ejected(tmp_path, invalid_path)
         def mount(self, volume):
             return mounted_volume(tmp_path)
 
-        def eject(self, volume):
+        def unmount(self, volume, *, force=False):
             self.ejected = True
 
     storage = TrackingStorage([StorageVolume(Path("/dev/fake1"), "exfat")])
@@ -376,7 +377,7 @@ def test_unwritable_storage_is_rejected_and_ejected_before_camera_discovery(tmp_
         def mount(self, volume):
             return mounted_volume(tmp_path)
 
-        def eject(self, volume):
+        def unmount(self, volume, *, force=False):
             self.ejected = True
 
     storage = TrackingStorage([StorageVolume(Path("/dev/fake1"), "exfat")])
@@ -424,11 +425,11 @@ def test_hardware_finish_retries_a_failing_ejection_before_the_deadline(tmp_path
         def mount(self, volume):
             return mounted_volume(tmp_path)
 
-        def eject(self, volume):
+        def unmount(self, volume, *, force=False):
             self.eject_count += 1
             if self.eject_count == 1:
                 raise StorageError("target is busy")
-            return super().eject(volume)
+            return super().unmount(volume, force=force)
 
     storage = RetryableEjectStorage([StorageVolume(Path("/dev/fake1"), "exfat")])
     elapsed = [0.0]
@@ -454,15 +455,11 @@ def test_hardware_finish_forces_the_unmount_once_the_grace_period_expires(tmp_pa
         def mount(self, volume):
             return mounted_volume(tmp_path)
 
-        def eject(self, volume):
-            if not self.forced:
-                raise StorageError("target is busy")
-            return super().eject(volume)
-
         def unmount(self, volume, *, force=False):
-            if force:
-                self.forced = True
-            return super().unmount(volume, force=force)
+            if not force:
+                raise StorageError("target is busy")
+            self.forced = True
+            super().unmount(volume, force=force)
 
     storage = StubbornStorage([StorageVolume(Path("/dev/fake1"), "exfat")])
     elapsed = [0.0]
@@ -482,85 +479,13 @@ def test_hardware_finish_forces_the_unmount_once_the_grace_period_expires(tmp_pa
     hardware.close()
 
 
-def test_hardware_finish_powers_off_after_an_unmount_that_already_succeeded(tmp_path):
-    class PartlyEjectedStorage(FakeRemovableStorage):
-        """udisksctl unmounted the filesystem and then failed to power the drive off."""
-
-        def __init__(self, volumes):
-            super().__init__(volumes)
-            self.filesystem_mounted = True
-            self.power_off_attempts = 0
-
-        def mount(self, volume):
-            return mounted_volume(tmp_path)
-
-        def unmount(self, volume, *, force=False):
-            if not self.filesystem_mounted:
-                raise StorageError("Error unmounting /dev/fake1: Not mounted")
-            self.filesystem_mounted = False
-
-        def eject(self, volume):
-            if self.filesystem_mounted:
-                self.unmount(volume)
-            self.power_off_attempts += 1
-            if self.power_off_attempts <= 2:
-                raise StorageError("target is busy")
-            return super().eject(volume)
-
-    storage = PartlyEjectedStorage([StorageVolume(Path("/dev/fake1"), "exfat")])
-    elapsed = [0.0]
-    hardware = HardwareApplication(
-        storage,
-        chdk_transport=ChdkTransportStub(),
-        gphoto_transport=None,
-        minimum_free_bytes=0,
-        force_eject_after=2.0,
-        clock=lambda: elapsed[0],
-        sleeper=lambda seconds: elapsed.__setitem__(0, elapsed[0] + seconds),
-    )
-    session = hardware.initialize()
-    hardware.finish()
-    assert storage.power_off_attempts == 3
-    assert session.state.value == "complete"
-    hardware.close()
-
-
-def test_hardware_finish_reports_the_power_off_failure_not_the_stale_unmount(tmp_path):
-    class AlreadyUnmountedStorage(FakeRemovableStorage):
-        def mount(self, volume):
-            return mounted_volume(tmp_path)
-
-        def unmount(self, volume, *, force=False):
-            raise StorageError("Error unmounting /dev/fake1: Not mounted")
-
-        def eject(self, volume):
-            raise StorageError("power-off failed")
-
-    storage = AlreadyUnmountedStorage([StorageVolume(Path("/dev/fake1"), "exfat")])
-    elapsed = [0.0]
-    hardware = HardwareApplication(
-        storage,
-        chdk_transport=ChdkTransportStub(),
-        gphoto_transport=None,
-        minimum_free_bytes=0,
-        force_eject_after=2.0,
-        clock=lambda: elapsed[0],
-        sleeper=lambda seconds: elapsed.__setitem__(0, elapsed[0] + seconds),
-    )
-    session = hardware.initialize()
-    with pytest.raises(StorageError, match="power-off failed"):
-        hardware.finish()
-    assert session.state.value == "new"
-    hardware.close()
-
-
 def test_hardware_finish_leaves_session_retryable_when_even_forcing_fails(tmp_path):
     class UnejectableStorage(FakeRemovableStorage):
         def mount(self, volume):
             return mounted_volume(tmp_path)
 
-        def eject(self, volume):
-            raise StorageError("power-off failed")
+        def unmount(self, volume, *, force=False):
+            raise StorageError("target is busy")
 
     storage = UnejectableStorage([StorageVolume(Path("/dev/fake1"), "exfat")])
     elapsed = [0.0]
@@ -630,9 +555,9 @@ class RecordingStorage(FakeRemovableStorage):
             raise self.failures.pop(0)
         return mounted_volume(self.root)
 
-    def eject(self, volume):
+    def unmount(self, volume, *, force=False):
         self.ejections += 1
-        return super().eject(volume)
+        return super().unmount(volume, force=force)
 
 
 def test_a_start_without_cameras_can_be_repeated_with_the_same_media(tmp_path):
@@ -716,6 +641,9 @@ class StickSocket(FakeRemovableStorage):
         super().__init__()
         self.ejections = 0
 
+    def take_out(self):
+        self._volumes.clear()
+
     def insert(self, root):
         root.mkdir(exist_ok=True)
         self._volumes[Path("/dev/fake1")] = StorageVolume(Path("/dev/fake1"), "exfat")
@@ -725,8 +653,8 @@ class StickSocket(FakeRemovableStorage):
         self._require(volume)
         return mounted_volume(self.root)
 
-    def eject(self, volume):
-        super().eject(volume)
+    def unmount(self, volume, *, force=False):
+        super().unmount(volume, force=force)
         self.ejections += 1
 
 
@@ -770,9 +698,9 @@ def test_the_operator_is_told_to_leave_the_stick_while_it_is_ejected(tmp_path):
     shown = []
 
     class WatchedSocket(StickSocket):
-        def eject(self, volume):
+        def unmount(self, volume, *, force=False):
             shown.append(events[-1].message)
-            super().eject(volume)
+            super().unmount(volume, force=force)
 
     events = []
     socket = WatchedSocket()
@@ -807,6 +735,7 @@ def test_the_next_book_waits_for_a_stick_and_the_wait_can_be_ended(tmp_path):
     )
     hardware.initialize()
     hardware.finish()
+    socket.take_out()
     events.clear()
     with pytest.raises(StorageWaitCancelled):
         hardware.initialize()
@@ -1010,10 +939,11 @@ class SharedPlace(FakeRemovableStorage):
         self._volumes[volume.device_path] = volume
         return volume
 
-    def eject(self, volume):
+    def unmount(self, volume, *, force=False):
         self._require(volume)
         self.ejected.append((self.stick.name, str(volume.device_path.as_posix())))
         self.pull()
+        super().__init__([replace(volume, mount_points=())])
 
 
 def files_of(folder):
@@ -1349,6 +1279,23 @@ def test_the_next_book_goes_on_with_the_cameras_as_they_are(scanner):
     scanner.start_program()
     assert scanner.start() == FIRST_SETUP
     assert not scanner.prepare()
+
+
+def test_the_next_book_can_go_on_the_same_stick_without_taking_it_out(scanner):
+    scanner.hardware.finish()
+    assert [volume.mounted for volume in scanner.socket.discover()] == [False]
+    assert scanner.start() == FIRST_SETUP
+    assert scanner.events[-1].details["next_even_page"] == 2
+    assert scanner.prepare()
+    scanner.hardware.keep_focus()
+    assert scanner.photograph() == FIRST_BOOK
+    assert (scanner.socket.place / "images" / "0003.jpg").is_file()
+
+
+def test_a_program_that_was_closed_starts_with_the_stick_that_is_still_there(scanner):
+    scanner.hardware.close()
+    scanner.start_program()
+    assert scanner.start() == FIRST_SETUP
 
 
 def test_the_cameras_can_be_focused_again_for_the_next_book(scanner):
@@ -1697,7 +1644,7 @@ def test_closing_does_not_eject_media_that_is_no_longer_attached(tmp_path):
         sleeper=lambda seconds: pytest.fail("closing must not wait for absent media"),
     )
     hardware.initialize()
-    FakeRemovableStorage.eject(storage, mounted_volume(tmp_path))
+    storage._volumes.clear()
     hardware.close()
     assert storage.ejections == 0
     assert not [event for event in events if event.kind.value == "hardware_warning"]
@@ -1816,7 +1763,7 @@ def test_update_archive_on_the_media_is_announced_and_installed(tmp_path):
 
     with patch("pi_scan.appliance.apply_update", return_value="pi_scan-9.9.0-py3-none-any.whl"):
         assert hardware.apply_update() == "9.9"
-    assert storage.discover() == ()
+    assert [volume.mounted for volume in storage.discover()] == [False]
     assert [event.kind.value for event in events][-1] == "update_applied"
 
 
@@ -1844,10 +1791,10 @@ def test_a_book_that_cannot_be_finished_because_of_the_media_is_reported(tmp_pat
     class BusyStorage(RecordingStorage):
         busy = True
 
-        def eject(self, volume):
+        def unmount(self, volume, *, force=False):
             if self.busy:
                 raise StorageError("target is busy")
-            return super().eject(volume)
+            return super().unmount(volume, force=force)
 
     events = []
     storage = BusyStorage(tmp_path)

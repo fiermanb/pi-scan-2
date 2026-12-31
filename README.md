@@ -163,8 +163,8 @@ Pi Scan waits for the scan disk, verifies that it can write to it, and then sear
 7. Put the book in position and press the pedal, Space, B, or C. Both cameras capture at once. Pi Scan publishes neither page unless both JPEGs are valid. When the screen shows `Page pair captured`, both pages are completely written to the scan disk.
 8. Turn the page while the images are being processed. Check the first few pairs carefully and keep checking at intervals, because a camera that has shifted is otherwise not discovered until the book is finished.
 9. Use Rescan if the previous pair is blurred, obstructed, or otherwise wrong. The old pair is kept unless its replacement is completely written.
-10. Select Done, or press `5`, when the book is finished. Pi Scan writes everything to the scan disk, ejects it, and then shows that the disk can be removed. Do not pull the disk out before that message: a pair that is being taken at that moment is lost, and a computer may afterwards ask to check the disk for errors. The desktop may then show a notice that a drive was removed without ejecting; it can be ignored.
-11. For the next book insert a scan disk and select Begin scanning, or press Enter or `1`; then continue with step 2. The cameras stay set up, as [The Next Book](#the-next-book) describes. To go on with the same disk, take it out and insert it again. The same screen has buttons that turn off the cameras and close Pi Scan.
+10. Select Done, or press `5`, when the book is finished. Pi Scan writes everything to the scan disk, closes it, and then shows that the disk can be removed. Do not pull the disk out before that message: a pair that is being taken at that moment is lost, and a computer may afterwards ask to check the disk for errors.
+11. For the next book leave the scan disk in or insert another one, and select Begin scanning, or press Enter or `1`; then continue with step 2. The cameras stay set up, as [The Next Book](#the-next-book) describes. On the same disk the page numbers go on after the last page, in the same folder. The same screen has buttons that turn off the cameras and close Pi Scan.
 
 The colours of CHDK cameras are set by their white balance. `PI_SCAN_WHITE_BALANCE` in `/etc/default/pi-scan` is `auto` unless it is changed: white paper is then white under most lamps, but the colours can differ a little from page to page. `daylight`, `tungsten` and `fluorescent` are fixed and keep all pages equal; use the one with which white paper looks white under your lamp.
 
@@ -263,6 +263,10 @@ To update a scanner, run the installer of the new release over the old one, as d
 Installing an update from removable media runs code from that media. Pi Scan therefore never installs it silently. Only accept an update from a source you trust.
 
 ## Version Notes
+
+### 2.3.6
+
+* After Done the next book can go on the same scan disk, without taking it out
 
 ### 2.3.5
 

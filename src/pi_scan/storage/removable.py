@@ -34,7 +34,6 @@ class RemovableStorage(Protocol):
     def discover(self) -> tuple[StorageVolume, ...]: ...
     def mount(self, volume: StorageVolume) -> StorageVolume: ...
     def unmount(self, volume: StorageVolume, *, force: bool = False) -> None: ...
-    def eject(self, volume: StorageVolume) -> None: ...
 
 
 class StorageError(RuntimeError):
@@ -75,7 +74,6 @@ class LinuxRemovableStorage:
             raise ValueError("command timeout must be finite and positive")
         self._runner = runner or self._run
         self._timeout = timeout
-        self._known_unmounted: set[tuple[Path, str | None]] = set()
 
     def discover(self) -> tuple[StorageVolume, ...]:
         result = self._checked(self._LSBLK)
@@ -105,7 +103,6 @@ class LinuxRemovableStorage:
 
     def mount(self, volume: StorageVolume) -> StorageVolume:
         if volume.mounted:
-            self._known_unmounted.discard(self._volume_key(volume))
             return volume
         command = self._udisks_command("mount", volume)
         result = self._runner(command)
@@ -117,31 +114,20 @@ class LinuxRemovableStorage:
         refreshed = self._find(volume)
         if not refreshed.mounted:
             raise StorageError(f"{volume.device_path} was not mounted after udisksctl succeeded")
-        self._known_unmounted.discard(self._volume_key(refreshed))
         return refreshed
 
     def unmount(self, volume: StorageVolume, *, force: bool = False) -> None:
+        """Complete the filesystem, so that the stick can be taken out or mounted again.
+
+        The drive keeps its power. One that is powered off is gone until it is inserted again.
+        """
         command = list(self._udisks_command("unmount", volume))
         if force:
             command.append("--force")
         result = self._runner(command)
         # A filesystem that is already unmounted is the state the caller asked for.
-        # Reporting it as a failure would abandon a part-finished ejection before
-        # the drive had been powered off.
         if result.returncode and not _reports_not_mounted(result):
             raise StorageCommandError(command, result)
-        self._known_unmounted.add(self._volume_key(volume))
-
-    def eject(self, volume: StorageVolume) -> None:
-        key = self._volume_key(volume)
-        if volume.mounted and key not in self._known_unmounted:
-            self.unmount(volume)
-        self._checked(self._udisks_command("power-off", volume))
-        self._known_unmounted.discard(key)
-
-    @staticmethod
-    def _volume_key(volume: StorageVolume) -> tuple[Path, str | None]:
-        return volume.device_path, volume.uuid
 
     def _find(self, wanted: StorageVolume) -> StorageVolume:
         for candidate in self.discover():
@@ -199,10 +185,6 @@ class FakeRemovableStorage:
     def unmount(self, volume: StorageVolume, *, force: bool = False) -> None:
         current = self._require(volume)
         self._volumes[current.device_path] = replace(current, mount_points=())
-
-    def eject(self, volume: StorageVolume) -> None:
-        self._require(volume)
-        self._volumes.pop(volume.device_path)
 
     def _require(self, volume: StorageVolume) -> StorageVolume:
         try:

@@ -273,52 +273,26 @@ def test_a_genuine_mount_failure_is_still_raised():
         service.mount(StorageVolume(Path("/dev/sda1"), "vfat"))
 
 
-def test_unmount_force_and_eject_are_supervised_commands():
+def test_an_unmount_leaves_the_drive_in_its_socket():
     volume = StorageVolume(Path("/dev/sdb1"), "exfat", mount_points=(Path("/mnt/x"),))
     commands = []
     service = LinuxRemovableStorage(
         runner=lambda command: commands.append(tuple(command)) or result()
     )
+    service.unmount(volume)
     service.unmount(volume, force=True)
-    service.eject(volume)
-    assert commands[0][-1] == "--force"
-    assert commands[1][1] == "power-off"
-
-
-def test_eject_retry_resumes_at_power_off_after_successful_unmount():
-    volume = StorageVolume(
-        Path("/dev/sdb1"),
-        "exfat",
-        uuid="scan-card",
-        mount_points=(Path("/mnt/x"),),
-    )
-    responses = [result(), result(stderr="busy", returncode=1), result()]
-    commands = []
-
-    def run(command):
-        commands.append(tuple(command))
-        return responses.pop(0)
-
-    service = LinuxRemovableStorage(runner=run)
-    with pytest.raises(StorageCommandError, match="busy"):
-        service.eject(volume)
-    service.eject(volume)
-    assert [command[1] for command in commands] == ["unmount", "power-off", "power-off"]
+    # A drive that is powered off would be gone until it is inserted again.
+    assert [command[1] for command in commands] == ["unmount", "unmount"]
+    assert [command[-1] == "--force" for command in commands] == [False, True]
 
 
 def test_unmounting_an_already_unmounted_filesystem_reports_success():
-    volume = StorageVolume(Path("/dev/sdb1"), "exfat", mount_points=(Path("/mnt/x"),))
-    responses = [result(stderr="Error unmounting /dev/sdb1: Not mounted", returncode=1), result()]
-    commands = []
-
-    def run(command):
-        commands.append(tuple(command))
-        return responses.pop(0)
-
-    service = LinuxRemovableStorage(runner=run)
-    service.unmount(volume, force=True)
-    service.eject(volume)
-    assert [command[1] for command in commands] == ["unmount", "power-off"]
+    service = LinuxRemovableStorage(
+        runner=lambda command: result(
+            stderr="Error unmounting /dev/sdb1: Not mounted", returncode=1
+        )
+    )
+    service.unmount(StorageVolume(Path("/dev/sdb1"), "exfat", mount_points=(Path("/mnt/x"),)))
 
 
 def test_a_genuine_unmount_failure_is_still_raised():
@@ -344,12 +318,11 @@ def test_linux_storage_rejects_invalid_command_timeout(timeout):
         LinuxRemovableStorage(timeout=timeout)
 
 
-def test_fake_storage_mount_unmount_and_eject():
+def test_fake_storage_can_be_mounted_again():
     volume = StorageVolume(Path("/dev/fake1"), "exfat")
     service = FakeRemovableStorage([volume])
     mounted = service.mount(volume)
     assert mounted.mounted
     service.unmount(mounted)
     assert not service.discover()[0].mounted
-    service.eject(volume)
-    assert service.discover() == ()
+    assert service.mount(service.discover()[0]).mounted

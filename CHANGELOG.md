@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.3.6
+
+- The scan disk stays available after Done and after closing Pi Scan, so that the next book can
+  go on the same disk without taking it out. It can still be removed safely at that moment. As in
+  1.5, Pi Scan unmounts the disk and no longer switches off its power.
+
 ## 2.3.5
 
 - The screens and the documents say glass instead of platen, and the screens pages instead of
