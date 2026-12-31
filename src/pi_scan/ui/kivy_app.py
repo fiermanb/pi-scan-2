@@ -39,10 +39,16 @@ from pi_scan.ui.input_profiles import (
     apply_input_profile,
     select_profile,
 )
-from pi_scan.viewmodel import PageGeometry, ScannerViewModel, UiEventBridge, UiScreen
+from pi_scan.viewmodel import PageGeometry, PageSignal, ScannerViewModel, UiEventBridge, UiScreen
 
 CAMERA_ERRORS = {"show": True, "hide": False}
 PEDAL = {"on": True, "off": False}
+
+SIGNAL_COLORS = {
+    None: (0, 0, 0, 0),
+    PageSignal.WAIT: (0.75, 0.08, 0.08, 1),
+    PageSignal.TURN: (0, 0.45, 0.15, 1),
+}
 
 # A zoom button that is held goes on after the first delay, with the second one in between.
 ZOOM_DELAYS = (0.4, 0.1)
@@ -264,6 +270,13 @@ def create_app(
             self.status.bind(
                 width=lambda label, width: setattr(label, "text_size", (width, None)),
                 texture_size=lambda label, size: setattr(label, "size_hint_max_y", size[1]),
+            )
+            with self.status.canvas.before:
+                self.signal_color = Color(*SIGNAL_COLORS[None])
+                signal = Rectangle()
+            self.status.bind(
+                pos=lambda _label, pos: setattr(signal, "pos", pos),
+                size=lambda _label, size: setattr(signal, "size", size),
             )
             root.add_widget(self.status)
             self.buttons = {}
@@ -535,7 +548,12 @@ def create_app(
             page_text = "" if page is None else f"\nNext pages: {page}, {page + 1}"
             error_text = f"\nError: {state.error}" if state.error else ""
             warning_text = f"\nWarning: {state.warning}" if state.warning else ""
-            self.status.text = f"{state.status}\n{camera_text}{page_text}{warning_text}{error_text}"
+            signal = state.page_signal if state.screen is UiScreen.CAPTURE else None
+            self.signal_color.rgba = SIGNAL_COLORS[signal]
+            signal_text = "" if signal is None else f"{signal.value} - "
+            self.status.text = (
+                f"{signal_text}{state.status}\n{camera_text}{page_text}{warning_text}{error_text}"
+            )
             self._show_pages(state)
             controls = {
                 ApplicationCommand.INITIALIZE: state.can_initialize,

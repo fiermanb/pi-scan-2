@@ -10,6 +10,7 @@ from pi_scan.domain.session import SessionOperationError
 from pi_scan.events import ApplicationEvent, EventKind, JsonValue
 from pi_scan.simulator import create_simulator
 from pi_scan.viewmodel import (
+    PageSignal,
     Picture,
     PreviewViewport,
     ScannerViewModel,
@@ -312,6 +313,24 @@ class ScannerViewModelTests(TestCase):
         )
         self.assertEqual(state.screen, UiScreen.PREPARATION)
         self.assertFalse(state.can_initialize)
+
+    def test_the_signal_tells_when_the_pages_can_be_turned(self) -> None:
+        for operation in ("capture", "rescan"):
+            with self.subTest(operation=operation):
+                bridge = UiEventBridge()
+                model = ScannerViewModel(ApplicationCommandRunner(RecordingApplication()), bridge)
+                details = {"operation": operation}
+                self.assertIsNone(model.poll().page_signal)
+                bridge(ApplicationEvent(EventKind.OPERATION_STARTED, "started", details))
+                self.assertIs(model.poll().page_signal, PageSignal.WAIT)
+                bridge(ApplicationEvent(EventKind.PAGES_PHOTOGRAPHED, "photographed"))
+                self.assertIs(model.poll().page_signal, PageSignal.TURN)
+                bridge(ApplicationEvent(EventKind.STATE_CHANGED, "state", {"state": "ready"}))
+                bridge(ApplicationEvent(EventKind.CAPTURE_SUCCEEDED, "captured", {}))
+                self.assertIs(model.poll().page_signal, PageSignal.TURN)
+                bridge(ApplicationEvent(EventKind.OPERATION_STARTED, "started", details))
+                bridge(ApplicationEvent(EventKind.OPERATION_FAILED, "failed", details))
+                self.assertIsNone(model.poll().page_signal)
 
     def test_a_new_search_drops_the_camera_warning_of_the_previous_one(self) -> None:
         search = ApplicationEvent(EventKind.DISCOVERY_STARTED, "Searching for cameras")

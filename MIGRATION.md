@@ -49,6 +49,8 @@ appliance checkout.
   go on. 1.5 went on without a message.
 - The cameras retract and extend their lenses before focusing. 1.5 focused with the lens as it
   stood.
+- The strip at the top of the scanning screen is red until both exposures are over, and then
+  green. 1.5 had no such signal.
 - The white balance is `auto` unless `PI_SCAN_WHITE_BALANCE` names another. 1.5 always used
   tungsten; `PI_SCAN_WHITE_BALANCE=tungsten` gives the colours of 1.5.
 - Another zoom, also one from the next disk, is set when the cameras are prepared, and then they

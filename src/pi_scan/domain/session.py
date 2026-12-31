@@ -278,11 +278,13 @@ class ScannerSession:
         self.last_error = None
         self.state = SessionState.READY_TO_FOCUS if self._unfocused else SessionState.READY
 
-    def capture(self) -> CapturePairResult:
+    def capture(self, photographed: Callable[[], None] | None = None) -> CapturePairResult:
         self._require_state(SessionState.READY, SessionState.CAPTURE_FAILED)
         self.state = SessionState.CAPTURING
         try:
-            result = self._coordinator.capture_pair(self.image_directory, self._free_even_page())
+            result = self._coordinator.capture_pair(
+                self.image_directory, self._free_even_page(), photographed=photographed
+            )
         except Exception as error:
             self.last_error = error
             self.state = SessionState.CAPTURE_FAILED
@@ -340,14 +342,14 @@ class ScannerSession:
         self._use(self.cameras.swapped())
         return self.cameras
 
-    def rescan(self) -> CapturePairResult:
+    def rescan(self, photographed: Callable[[], None] | None = None) -> CapturePairResult:
         self._require_state(SessionState.READY, SessionState.CAPTURE_FAILED)
         if self.last_capture is None:
             raise InvalidSessionTransition("cannot rescan before a successful capture")
         self.state = SessionState.CAPTURING
         try:
             result = self._coordinator.capture_pair(
-                self.image_directory, self.last_capture.even_page
+                self.image_directory, self.last_capture.even_page, photographed=photographed
             )
         except Exception as error:
             self.last_error = error

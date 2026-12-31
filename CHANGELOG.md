@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.3.9
+
+- The strip at the top of the scanning screen is red with `Wait` from the moment of the capture,
+  and green with `Turn the pages` as soon as both cameras have finished their exposures. The
+  photographs are stored while the pages are being turned.
+
 ## 2.3.8
 
 - Before it focuses, each camera retracts its lens and extends it again. The lens of a camera

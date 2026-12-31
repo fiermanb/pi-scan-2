@@ -142,6 +142,13 @@ class Picture:
     photograph: str | None = None
 
 
+class PageSignal(StrEnum):
+    """What to do with the book while its pages are photographed."""
+
+    WAIT = "Wait"
+    TURN = "Turn the pages"
+
+
 @dataclass(frozen=True, slots=True)
 class ScannerViewState:
     status: str = "Not initialized"
@@ -164,6 +171,7 @@ class ScannerViewState:
     even_preview: Picture | None = None
     odd_preview: Picture | None = None
     viewport: PreviewViewport = PreviewViewport()
+    page_signal: PageSignal | None = None
     error: str | None = None
     warning: str | None = None
     update_version: str | None = None
@@ -216,6 +224,7 @@ class ScannerViewState:
 
 _FOCUS = "focus"
 _CAMERA_COMPONENTS = frozenset({"chdk", "gphoto2", _FOCUS})
+_PHOTOGRAPHING = frozenset({ApplicationCommand.CAPTURE.value, ApplicationCommand.RESCAN.value})
 
 
 class ScannerViewModel:
@@ -410,6 +419,10 @@ class ScannerViewModel:
             state = replace(state, status=event.message)
         elif event.kind is EventKind.OPERATION_STARTED:
             state = replace(state, status=event.message, error=None)
+            if event.details.get("operation") in _PHOTOGRAPHING:
+                state = replace(state, page_signal=PageSignal.WAIT)
+        elif event.kind is EventKind.PAGES_PHOTOGRAPHED:
+            state = replace(state, status=event.message, page_signal=PageSignal.TURN)
         elif event.kind is EventKind.STATE_CHANGED:
             scanner_state = _optional_string(event.details.get("state")) or "unknown"
             if scanner_state == "complete":
@@ -458,6 +471,8 @@ class ScannerViewModel:
             if output and self.show_program_output:
                 error += "\n" + shorten(output, PROGRAM_OUTPUT_LENGTH, placeholder=" ...")
             state = replace(state, status=event.message, error=error)
+            if event.details.get("operation") in _PHOTOGRAPHING:
+                state = replace(state, page_signal=None)
             if event.details.get("operation") == ApplicationCommand.INITIALIZE.value:
                 state = replace(state, screen=UiScreen.START_FAILED, can_initialize=True)
         self.state = state

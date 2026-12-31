@@ -159,7 +159,7 @@ Pi Scan waits for the scan disk, verifies that it can write to it, and then sear
 4. Adjust zoom and shutter speed if necessary. Below each page, `<` chooses the previous value and `>` the next one. Take another test photograph to see the result, and enlarge it to judge it by its original pixels. The chosen values are saved when the next test photograph is taken, when a button of the bottom row is used, or when Pi Scan closes. Test photographs do not consume page numbers, so this is the right time to experiment.
 5. Put two pages with plenty of printed detail against the glass and focus the cameras. The lenses go in and out once, so that a camera that has been on for a long time also focuses correctly. Pi Scan then autofocuses once and locks the focus, for this book and for the next ones. If a camera finds nothing to focus on, for example because the glass is empty, the screen names it. Place printed pages against the glass and select Focus cameras again. Keep focus goes on with the lens as it stands, which usually gives blurred pages.
 6. Take the first pair, then enlarge and pan the previews to inspect focus. An enlarged preview is drawn from the photograph itself, and it stays enlarged for the following pairs until you select `0`.
-7. Put the book in position and press the pedal, Space, B, or C. Both cameras capture at once. Pi Scan publishes neither page unless both JPEGs are valid. When the screen shows `Page pair captured`, both pages are completely written to the scan disk.
+7. Put the book in position and press the pedal, Space, B, or C. Both cameras capture at once. The strip at the top of the screen is red with `Wait` until both photographs have been taken. When it is green with `Turn the pages`, turn the pages while Pi Scan stores the photographs. If a failure appears after that, turn back to the last pages, because they were not stored. Pi Scan publishes neither page unless both JPEGs are valid. When the screen shows `Page pair captured`, both pages are completely written to the scan disk.
 8. Turn the page while the images are being processed. Check the first few pairs carefully and keep checking at intervals, because a camera that has shifted is otherwise not discovered until the book is finished.
 9. Use Rescan if the previous pair is blurred, obstructed, or otherwise wrong. The old pair is kept unless its replacement is completely written.
 10. Select Done, or press `5`, when the book is finished. Pi Scan writes everything to the scan disk, closes it, and then shows that the disk can be removed. Do not pull the disk out before that message: a pair that is being taken at that moment is lost, and a computer may afterwards ask to check the disk for errors.
@@ -262,6 +262,10 @@ To update a scanner, run the installer of the new release over the old one, as d
 Installing an update from removable media runs code from that media. Pi Scan therefore never installs it silently. Only accept an update from a source you trust.
 
 ## Version Notes
+
+### 2.3.9
+
+* A red and green signal on the scanning screen shows when the pages can be turned
 
 ### 2.3.8
 

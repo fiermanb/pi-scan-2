@@ -1,5 +1,6 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Event
 from unittest import TestCase
 from unittest.mock import patch
 
@@ -7,7 +8,76 @@ from pi_scan.cameras.fake import FakeCamera
 from pi_scan.domain.capture import CaptureCoordinator, CapturePairError
 
 
+class DeliveringCamera(FakeCamera):
+    """A camera whose file begins to arrive before it is complete."""
+
+    def __init__(self, identifier: str, *, exposed: Event, delivered: Event) -> None:
+        super().__init__(identifier)
+        self.exposed = exposed
+        self.delivered = delivered
+
+    def capture(self, destination_base):
+        assert self.exposed.wait(10)
+        destination_base.with_name(destination_base.name + ".jpg").write_bytes(b"first part")
+        assert self.delivered.wait(10)
+        return super().capture(destination_base)
+
+
 class CaptureCoordinatorTests(TestCase):
+    def test_tells_that_both_exposures_are_over_before_the_files_are_complete(self) -> None:
+        exposed, delivered = Event(), Event()
+        calls = []
+
+        def photographed() -> None:
+            calls.append(delivered.is_set())
+            delivered.set()
+
+        exposed.set()
+        with TemporaryDirectory() as directory:
+            CaptureCoordinator(
+                DeliveringCamera("even", exposed=exposed, delivered=delivered),
+                DeliveringCamera("odd", exposed=exposed, delivered=delivered),
+            ).capture_pair(Path(directory), 0, photographed=photographed)
+        self.assertEqual(calls, [False])
+
+    def test_waits_for_the_exposure_of_the_other_camera(self) -> None:
+        exposed, delivered = Event(), Event()
+        delivered.set()
+        calls = []
+
+        class LateCamera(DeliveringCamera):
+            def capture(self, destination_base):
+                # The pages may not be turned while this camera still has to expose.
+                self.early = exposed.wait(0.3) or bool(calls)
+                exposed.set()
+                return super().capture(destination_base)
+
+        late = LateCamera("odd", exposed=exposed, delivered=delivered)
+        with TemporaryDirectory() as directory:
+            CaptureCoordinator(FakeCamera("even"), late).capture_pair(
+                Path(directory), 0, photographed=lambda: calls.append(True)
+            )
+        self.assertFalse(late.early)
+        self.assertEqual(calls, [True])
+
+    def test_a_camera_that_fails_gives_no_sign_to_turn_the_pages(self) -> None:
+        calls = []
+        with TemporaryDirectory() as directory, self.assertRaises(CapturePairError):
+            CaptureCoordinator(
+                FakeCamera("even"), FakeCamera("odd", failure=RuntimeError("disconnected"))
+            ).capture_pair(Path(directory), 0, photographed=lambda: calls.append(True))
+        self.assertEqual(calls, [])
+
+    def test_a_sign_that_cannot_be_given_does_not_cost_the_pages(self) -> None:
+        def photographed() -> None:
+            raise OSError("no screen")
+
+        with TemporaryDirectory() as directory:
+            CaptureCoordinator(FakeCamera("even"), FakeCamera("odd")).capture_pair(
+                Path(directory), 0, photographed=photographed
+            )
+            self.assertTrue((Path(directory) / "0001.jpg").is_file())
+
     def test_commits_even_and_odd_files(self) -> None:
         with TemporaryDirectory() as directory:
             images = Path(directory)

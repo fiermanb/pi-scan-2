@@ -51,6 +51,7 @@ class EventKind(StrEnum):
     DEBUG_LOG_SAVED = "debug_log_saved"
     OPERATION_STARTED = "operation_started"
     STATE_CHANGED = "state_changed"
+    PAGES_PHOTOGRAPHED = "pages_photographed"
     CAPTURE_SUCCEEDED = "capture_succeeded"
     UPDATE_AVAILABLE = "update_available"
     UPDATE_APPLIED = "update_applied"

@@ -3,7 +3,7 @@
 import os
 import shutil
 from collections.abc import Callable, Sequence
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import Future, ThreadPoolExecutor, wait
 from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -12,6 +12,8 @@ from uuid import uuid4
 from pi_scan.cameras.base import CAPTURE_IMAGE_SUFFIXES, Camera
 from pi_scan.durability import sync_directory, sync_file
 from pi_scan.orientation import TURNS, TurnError, turn
+
+_PHOTOGRAPHED_INTERVAL_SECONDS = 0.05
 
 
 class CapturePairError(RuntimeError):
@@ -55,7 +57,17 @@ class CaptureCoordinator:
         self._file_sync = file_sync or sync_file
         self._directory_sync = directory_sync or sync_directory
 
-    def capture_pair(self, image_directory: Path, even_page: int) -> CapturePairResult:
+    def capture_pair(
+        self,
+        image_directory: Path,
+        even_page: int,
+        *,
+        photographed: Callable[[], None] | None = None,
+    ) -> CapturePairResult:
+        """Capture two pages. `photographed` is called once, when both exposures are over.
+
+        From then on the pages can be turned, while the photographs are still being stored.
+        """
         if even_page < 0 or even_page % 2:
             raise ValueError("even_page must be a non-negative even number")
 
@@ -66,7 +78,7 @@ class CaptureCoordinator:
 
         preserve_staging = False
         try:
-            captures = self._capture_to_staging(cameras, staging)
+            captures = self._capture_to_staging(cameras, staging, photographed or (lambda: None))
             not_turned = self._turn_upright(captures)
             targets = {
                 "even": self._targets(
@@ -96,7 +108,7 @@ class CaptureCoordinator:
                     self._directory_sync(image_directory)
 
     def _capture_to_staging(
-        self, cameras: dict[str, Camera], staging: Path
+        self, cameras: dict[str, Camera], staging: Path, photographed: Callable[[], None]
     ) -> dict[str, Sequence[Path]]:
         captures: dict[str, Sequence[Path]] = {}
         failures: dict[str, Exception] = {}
@@ -105,8 +117,18 @@ class CaptureCoordinator:
                 executor.submit(camera.capture, staging / side): side
                 for side, camera in cameras.items()
             }
-            for future in as_completed(futures):
-                side = futures[future]
+            waiting = set(futures)
+            reported = False
+            while waiting:
+                _, waiting = wait(waiting, timeout=_PHOTOGRAPHED_INTERVAL_SECONDS)
+                if not reported and all(
+                    _is_photographed(future, staging / side) for future, side in futures.items()
+                ):
+                    reported = True
+                    # A message that fails must not cost the pages.
+                    with suppress(Exception):
+                        photographed()
+            for future, side in futures.items():
                 try:
                     captures[side] = future.result()
                 except Exception as error:
@@ -219,6 +241,16 @@ class CaptureCoordinator:
                     recovery_directory=staging,
                 ) from error
             raise CapturePairError(f"failed to commit captured files: {error}") from error
+
+
+def _is_photographed(capture: Future[Sequence[Path]], base: Path) -> bool:
+    """Whether a camera has finished the exposure of its page.
+
+    A camera delivers the first part of a file only after the exposure.
+    """
+    if capture.done():
+        return capture.exception() is None
+    return any(base.parent.glob(f"{base.name}.*"))
 
 
 def _published_suffix(path: Path) -> str:

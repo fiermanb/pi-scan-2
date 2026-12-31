@@ -635,11 +635,14 @@ class PiScanApplication:
 
     def _capture(self, session: ScannerSession) -> CapturePairResult:
         self.before_capture()
-        return session.capture()
+        return session.capture(self._emit_photographed)
 
     def _rescan(self, session: ScannerSession) -> CapturePairResult:
         self.before_capture()
-        return session.rescan()
+        return session.rescan(self._emit_photographed)
+
+    def _emit_photographed(self) -> None:
+        self._emit(EventKind.PAGES_PHOTOGRAPHED, "Pages photographed")
 
     def _operation(self, name: str, action: Callable[[ScannerSession], object]) -> object:
         session = self._require_session()

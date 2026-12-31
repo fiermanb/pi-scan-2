@@ -34,7 +34,7 @@ LF line endings so Linux deployment files remain executable after Windows develo
 
 ## Release decisions
 
-- Release version selected: `2.3.8`.
+- Release version selected: `2.3.9`.
 - Keep CHDK support mandatory in hardware mode.
 - Review `MIGRATION.md`, `CHANGELOG.md`, and the physical-hardware limitation text.
 - Review the complete Git diff before staging.
@@ -70,6 +70,8 @@ internal cache, so repeat on the hardware:
   focus. Its pages must be as sharp as those of the first book.
 - Leave the cameras on for more than an hour after Prepare, then select Focus cameras. The lenses
   must go in and out, and the pages of both cameras must be sharp.
+- Capture ten pairs and turn the pages each time as soon as the strip at the top is green. No
+  page may be blurred by movement.
 - Change the zoom of one camera for a next book. Its test photograph must be sharp, and Keep
   focus must not be offered.
 - Switch one camera off before Prepare. A test photograph and Prepare must then show
