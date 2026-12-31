@@ -49,7 +49,7 @@ During scanning, Space, B, or C captures a page pair. R rescans the previous pai
 The numeric keypad behavior from Pi Scan 1.5 is retained. Its meaning depends on the screen:
 
 * `1` prepares the cameras, focuses them or keeps the focus of the last book, starts recovery, tries a failed start again, or begins with the next book or another disk
-* `2` installs an offered update, saves a CHDK log, or turns off the cameras
+* `2` installs an offered update, restarts the cameras before focusing, saves a CHDK log, or turns off the cameras
 * `3` takes a test photograph with both cameras, focuses, rescans, or saves a CHDK log
 * `5` switches left and right, or finishes the book
 * `9` closes Pi Scan after a finished book
@@ -196,6 +196,10 @@ Close Pi Scan and run `chdkptp -r -elist` as the same account that runs Pi Scan.
 
 If the application says a camera has no serial number, inspect the `s=` field from `chdkptp`. Pi Scan cannot safely remember a camera by a temporary USB bus address.
 
+### A Camera Behaves Strangely
+
+After Prepare, select Restart cameras, or `2`. Both cameras switch off and on by themselves and are prepared again, with the same sides, zoom and shutter speed. This takes about 15 seconds. Then focus them. This works only while a camera still answers. Otherwise switch it off and on by hand.
+
 ### A Camera Was Switched Off
 
 Switch the camera on again and wait until CHDK has started. Pi Scan finds it when a step needs it, and it keeps its side, zoom and shutter speed:
@@ -262,6 +266,10 @@ To update a scanner, run the installer of the new release over the old one, as d
 Installing an update from removable media runs code from that media. Pi Scan therefore never installs it silently. Only accept an update from a source you trust.
 
 ## Version Notes
+
+### 2.3.10
+
+* A button on the focus screens restarts the cameras
 
 ### 2.3.9
 

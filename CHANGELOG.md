@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.3.10
+
+- Added the button Restart cameras, also key `2`, to both focus screens. The CHDK cameras restart
+  by themselves and are prepared again, after which they have to be focused. When a camera does
+  not come back, the screen with the camera settings names it, and Prepare looks for it again.
+
 ## 2.3.9
 
 - The strip at the top of the scanning screen is red with `Wait` from the moment of the capture,

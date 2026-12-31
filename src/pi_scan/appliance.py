@@ -341,6 +341,9 @@ class HardwareApplication:
     def focus(self):
         return self._with_storage("focus").focus()
 
+    def restart_cameras(self):
+        return self._with_storage("restart_cameras").restart_cameras()
+
     def dismiss_failure(self):
         return self._application().dismiss_failure()
 
