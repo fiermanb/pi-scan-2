@@ -158,7 +158,7 @@ Pi Scan waits for the scan disk, verifies that it can write to it, and then sear
 2. Start Pi Scan if it is not open yet. Check that it shows two different cameras, and the number of the next pages that you expect: on a disk with earlier scans it continues after the last page.
 3. Assign the cameras to the odd and even pages. Test Even and Test Odd take a test photograph and show it above the buttons of that camera; `3` does so with both cameras at once. If the pages appear upside down and on the wrong side, the cameras are reversed: swap them before focusing, and the test photographs change sides with them. The assignments are saved by camera serial number.
 4. Adjust zoom and shutter speed if necessary. Below each page, `<` chooses the previous value and `>` the next one. Take another test photograph to see the result, and enlarge it to judge it by its original pixels. The chosen values are saved when the next test photograph is taken, when a button of the bottom row is used, or when Pi Scan closes. Test photographs do not consume page numbers, so this is the right time to experiment.
-5. Put two pages with plenty of printed detail against the platen and focus the cameras. Pi Scan autofocuses once and then locks the focus, for this book and for the next ones. If a camera finds nothing to focus on, for example because the platen is empty, the screen names it. Place printed pages against the platen and select Focus and lock again. Keep focus goes on with the lens as it stands, which usually gives blurred pages.
+5. Put two pages with plenty of printed detail against the platen and focus the cameras. Pi Scan autofocuses once and then locks the focus, for this book and for the next ones. If a camera finds nothing to focus on, for example because the platen is empty, the screen names it. Place printed pages against the platen and select Focus cameras again. Keep focus goes on with the lens as it stands, which usually gives blurred pages.
 6. Take the first pair, then enlarge and pan the previews to inspect focus. An enlarged preview is drawn from the photograph itself, and it stays enlarged for the following pairs until you select `0`.
 7. Put the book in position and press the pedal, Space, B, or C. Both cameras capture at once. Pi Scan publishes neither page unless both JPEGs are valid. When the screen shows `Page pair captured`, both pages are completely written to the scan disk.
 8. Turn the page while the images are being processed. Check the first few pairs carefully and keep checking at intervals, because a camera that has shifted is otherwise not discovered until the book is finished.
@@ -177,7 +177,7 @@ The next book starts with the sides, zoom, shutter speed and focus that the came
 After Prepare the screen offers to keep the focus:
 
 * Keep focus, Enter, or `1` leads straight to the scanning screen.
-* Focus and lock, or `3`, focuses again. First put two pages with plenty of printed detail against the platen.
+* Focus cameras, or `3`, focuses again. First put two pages with plenty of printed detail against the platen.
 
 A test photograph shows beforehand whether the pages will be sharp: it is taken with the focus of the last book, as long as the zoom stays the same.
 
@@ -263,6 +263,10 @@ To update a scanner, run the installer of the new release over the old one, as d
 Installing an update from removable media runs code from that media. Pi Scan therefore never installs it silently. Only accept an update from a source you trust.
 
 ## Version Notes
+
+### 2.3.2
+
+* The button Focus and lock is now named Focus cameras, because the cameras do the rest by themselves
 
 ### 2.3.1
 

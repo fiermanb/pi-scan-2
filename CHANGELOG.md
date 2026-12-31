@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.3.2
+
+- Renamed the button Focus and lock to Focus cameras. The text above it tells that the cameras
+  focus by themselves and keep that focus.
+
 ## 2.3.1
 
 - Gave the enlarged pages every size between the whole page and twice the original pixels. In
