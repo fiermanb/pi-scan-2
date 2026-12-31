@@ -80,7 +80,7 @@ Settings for the Nikon 1 J5:
 | Image quality and size | JPEG fine, or NEF + JPEG fine; L |
 | Auto distortion control | On |
 | Focus mode, AF area | AF-A, Auto-area |
-| Zoom | All four edges of the glass just visible |
+| Zoom | All four edges of the platen just visible |
 
 The J5 loses its zoom when it is switched off. Set it again each time.
 

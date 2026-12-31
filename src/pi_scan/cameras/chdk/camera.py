@@ -186,7 +186,7 @@ class ChdkCamera:
         )
 
     def autofocus_and_lock(self) -> bool:
-        """Run autofocus against the glass and retain that focus for scanning.
+        """Run autofocus against the platen and retain that focus for scanning.
 
         Returns whether the camera found something to focus on. The lens is locked where it
         stands in either case.

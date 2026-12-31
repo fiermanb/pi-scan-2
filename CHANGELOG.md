@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.4.1
+
+- The documents state that a complete book has been scanned on a Raspberry Pi 5.
+
 ## 2.4.0
 
 - Every book gets its own folder on the scan disk, named `book_<date>_<number>`, for example
@@ -65,8 +69,7 @@
 
 ## 2.3.5
 
-- The screens and the documents say glass instead of platen, and the screens pages instead of
-  text pages.
+- The screens say pages instead of text pages.
 - Shortened the text on the screen after a camera failure.
 
 ## 2.3.4

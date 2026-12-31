@@ -688,7 +688,7 @@ class ScannerViewModelTests(TestCase):
             details = {"state": state, "can_keep_focus": True, "unfocused": list(unfocused)}
             return ApplicationEvent(EventKind.STATE_CHANGED, state, details)
 
-        advice = " Place pages against the glass and focus again."
+        advice = " Place pages against the platen and focus again."
         pedal = ApplicationEvent(
             EventKind.HARDWARE_WARNING, "no pedal", {"component": "gpio_pedal"}
         )
