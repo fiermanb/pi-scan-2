@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.3.4
+
+- Shortened the text on both focus screens to what has to be done first.
+
 ## 2.3.3
 
 - The scanner remembers the sides of its two cameras, by their serial numbers. They hold after a

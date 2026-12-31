@@ -264,6 +264,10 @@ Installing an update from removable media runs code from that media. Pi Scan the
 
 ## Version Notes
 
+### 2.3.4
+
+* Shorter text on the focus screens
+
 ### 2.3.3
 
 * The scanner remembers which camera is on which side, for every scan disk and after a restart

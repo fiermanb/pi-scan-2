@@ -305,8 +305,7 @@ def create_app(
             self.manager.add_widget(
                 self._make_screen(
                     UiScreen.FOCUS_CONFIRMATION,
-                    "Place text pages against the platen and select Focus cameras.\n"
-                    "The cameras focus by themselves and keep that focus for every page.",
+                    "Place text pages against the platen.",
                     (
                         ("Focus cameras", ApplicationCommand.FOCUS),
                         ("Switch left and right", ApplicationCommand.SWITCH_SIDES),
@@ -316,8 +315,7 @@ def create_app(
             self.manager.add_widget(
                 self._make_screen(
                     UiScreen.FOCUS_CHOICE,
-                    "Both cameras still have the focus of the last book. Keep that focus, or\n"
-                    "place text pages against the platen and select Focus cameras.",
+                    "To focus again, place text pages against the platen.",
                     (
                         ("Keep focus", ApplicationCommand.KEEP_FOCUS),
                         ("Focus cameras", ApplicationCommand.FOCUS),

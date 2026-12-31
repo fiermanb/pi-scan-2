@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pi-scan"
-version = "2.3.3"
+version = "2.3.4"
 description = "Modern camera controller for dual-camera book scanners"
 readme = "README.md"
 requires-python = ">=3.13"
