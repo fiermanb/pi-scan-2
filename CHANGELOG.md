@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.3.13
+
+- After a pair has been stored, the scanning screen shows `Ready for the next photograph` until
+  the next capture. While the pair is being stored it shows `Turn the pages - storing the
+  photographs`.
+
 ## 2.3.12
 
 - A pair is stored faster. The photographs are received and turned in a temporary folder on the

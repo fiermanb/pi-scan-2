@@ -48,6 +48,7 @@ SIGNAL_COLORS = {
     None: (0, 0, 0, 0),
     PageSignal.WAIT: (0.75, 0.08, 0.08, 1),
     PageSignal.TURN: (0, 0.45, 0.15, 1),
+    PageSignal.READY: (0, 0.45, 0.15, 1),
 }
 
 # A zoom button that is held goes on after the first delay, with the second one in between.
@@ -550,10 +551,8 @@ def create_app(
             warning_text = f"\nWarning: {state.warning}" if state.warning else ""
             signal = state.page_signal if state.screen is UiScreen.CAPTURE else None
             self.signal_color.rgba = SIGNAL_COLORS[signal]
-            signal_text = "" if signal is None else f"{signal.value} - "
-            self.status.text = (
-                f"{signal_text}{state.status}\n{camera_text}{page_text}{warning_text}{error_text}"
-            )
+            message = state.status if signal is None else signal.value
+            self.status.text = f"{message}\n{camera_text}{page_text}{warning_text}{error_text}"
             self._show_pages(state)
             controls = {
                 ApplicationCommand.INITIALIZE: state.can_initialize,

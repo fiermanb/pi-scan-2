@@ -326,11 +326,24 @@ class ScannerViewModelTests(TestCase):
                 bridge(ApplicationEvent(EventKind.PAGES_PHOTOGRAPHED, "photographed"))
                 self.assertIs(model.poll().page_signal, PageSignal.TURN)
                 bridge(ApplicationEvent(EventKind.STATE_CHANGED, "state", {"state": "ready"}))
-                bridge(ApplicationEvent(EventKind.CAPTURE_SUCCEEDED, "captured", {}))
                 self.assertIs(model.poll().page_signal, PageSignal.TURN)
+                bridge(ApplicationEvent(EventKind.CAPTURE_SUCCEEDED, "captured", {}))
+                self.assertIs(model.poll().page_signal, PageSignal.READY)
                 bridge(ApplicationEvent(EventKind.OPERATION_STARTED, "started", details))
                 bridge(ApplicationEvent(EventKind.OPERATION_FAILED, "failed", details))
                 self.assertIsNone(model.poll().page_signal)
+
+    def test_the_scanning_screen_begins_ready_and_shows_what_another_operation_does(self) -> None:
+        bridge = UiEventBridge()
+        model = ScannerViewModel(ApplicationCommandRunner(RecordingApplication()), bridge)
+        bridge(ApplicationEvent(EventKind.STATE_CHANGED, "state", {"state": "ready_to_focus"}))
+        self.assertIsNone(model.poll().page_signal)
+        bridge(ApplicationEvent(EventKind.STATE_CHANGED, "state", {"state": "ready"}))
+        self.assertIs(model.poll().page_signal, PageSignal.READY)
+        ejecting = {"operation": "eject"}
+        bridge(ApplicationEvent(EventKind.OPERATION_STARTED, "Ejecting storage", ejecting))
+        self.assertIsNone(model.poll().page_signal)
+        self.assertEqual(model.poll().status, "Ejecting storage")
 
     def test_a_new_search_drops_the_camera_warning_of_the_previous_one(self) -> None:
         search = ApplicationEvent(EventKind.DISCOVERY_STARTED, "Searching for cameras")

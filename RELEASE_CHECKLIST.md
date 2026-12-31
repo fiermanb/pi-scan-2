@@ -34,7 +34,7 @@ LF line endings so Linux deployment files remain executable after Windows develo
 
 ## Release decisions
 
-- Release version selected: `2.3.12`.
+- Release version selected: `2.3.13`.
 - Keep CHDK support mandatory in hardware mode.
 - Review `MIGRATION.md`, `CHANGELOG.md`, and the physical-hardware limitation text.
 - Review the complete Git diff before staging.
@@ -58,7 +58,7 @@ power failure directly after a reported page pair. The order of the writes was c
 copy of the disk after every write step, on FAT, exFAT and ext4. An emulated disk has no
 internal cache, so repeat on the hardware:
 
-- Pull the scan disk out directly after `Page pair captured`, and after `Page pair rescanned`.
+- Pull the scan disk out directly after `Ready for the next photograph`, for a new pair and for a rescan.
   The reported pages must open on a computer.
 - Exchange the scan disk for a copy during a book. The copy must stay unchanged.
 - Select Switch left and right, restart, and begin with an empty scan disk and with one that has

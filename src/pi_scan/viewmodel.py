@@ -146,7 +146,8 @@ class PageSignal(StrEnum):
     """What to do with the book while its pages are photographed."""
 
     WAIT = "Wait"
-    TURN = "Turn the pages"
+    TURN = "Turn the pages - storing the photographs"
+    READY = "Ready for the next photograph"
 
 
 @dataclass(frozen=True, slots=True)
@@ -418,9 +419,13 @@ class ScannerViewModel:
         elif event.kind is EventKind.DEBUG_LOG_SAVED:
             state = replace(state, status=event.message)
         elif event.kind is EventKind.OPERATION_STARTED:
-            state = replace(state, status=event.message, error=None)
-            if event.details.get("operation") in _PHOTOGRAPHING:
-                state = replace(state, page_signal=PageSignal.WAIT)
+            photographing = event.details.get("operation") in _PHOTOGRAPHING
+            state = replace(
+                state,
+                status=event.message,
+                error=None,
+                page_signal=PageSignal.WAIT if photographing else None,
+            )
         elif event.kind is EventKind.PAGES_PHOTOGRAPHED:
             state = replace(state, status=event.message, page_signal=PageSignal.TURN)
         elif event.kind is EventKind.STATE_CHANGED:
@@ -443,6 +448,8 @@ class ScannerViewModel:
                 warning=self._warning_with(_FOCUS, _focus_warning(event.details.get("unfocused"))),
             )
             state = _with_controls(state)
+            if state.can_capture and state.page_signal is not PageSignal.TURN:
+                state = replace(state, page_signal=PageSignal.READY)
             if shown is UiScreen.PREPARATION and state.screen is not shown:
                 # What was enlarged are the test shots. The first pages are shown whole.
                 state = replace(state, viewport=PreviewViewport())
@@ -450,6 +457,7 @@ class ScannerViewModel:
             state = replace(
                 state,
                 status=event.message,
+                page_signal=PageSignal.READY,
                 last_even_page=_optional_int(event.details.get("even_page"), 0),
                 last_odd_page=_optional_int(event.details.get("odd_page"), 1),
                 even_preview=self._picture(event, "even_preview", "even_"),
