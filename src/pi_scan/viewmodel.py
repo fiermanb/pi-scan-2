@@ -181,7 +181,6 @@ class ScannerViewState:
     can_prepare: bool = False
     can_keep_focus: bool = False
     can_focus: bool = False
-    can_restart_cameras: bool = False
     can_capture: bool = False
     can_rescan: bool = False
     can_dismiss_failure: bool = False
@@ -552,7 +551,6 @@ def _with_controls(state: ScannerViewState) -> ScannerViewState:
         can_test_cameras=state.scanner_state == "new" and with_chdk,
         can_prepare=state.scanner_state == "new",
         can_focus=state.scanner_state == "ready_to_focus",
-        can_restart_cameras=state.scanner_state == "ready_to_focus" and with_chdk,
         # 1.5 kept capture off the failure screen so a pedal press could not
         # silently consume a page pair while an error was displayed.
         can_capture=ready,

@@ -30,13 +30,11 @@ SCREEN_DIGITS: dict[UiScreen, dict[str, tuple[ApplicationCommand, ...]]] = {
     },
     UiScreen.FOCUS_CONFIRMATION: {
         "1": (ApplicationCommand.FOCUS,),
-        "2": (ApplicationCommand.RESTART_CAMERAS,),
         "3": (ApplicationCommand.FOCUS,),
         "5": (ApplicationCommand.SWITCH_SIDES,),
     },
     UiScreen.FOCUS_CHOICE: {
         "1": (ApplicationCommand.KEEP_FOCUS,),
-        "2": (ApplicationCommand.RESTART_CAMERAS,),
         "3": (ApplicationCommand.FOCUS,),
         "5": (ApplicationCommand.SWITCH_SIDES,),
     },
@@ -59,7 +57,6 @@ _PERMISSIONS: dict[ApplicationCommand, str] = {
     ApplicationCommand.PREPARE: "can_prepare",
     ApplicationCommand.KEEP_FOCUS: "can_keep_focus",
     ApplicationCommand.FOCUS: "can_focus",
-    ApplicationCommand.RESTART_CAMERAS: "can_restart_cameras",
     ApplicationCommand.CAPTURE: "can_capture",
     ApplicationCommand.RESCAN: "can_rescan",
     ApplicationCommand.DISMISS_FAILURE: "can_dismiss_failure",

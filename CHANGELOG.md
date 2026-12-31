@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.3.11
+
+- Removed the button Restart cameras. A camera can stay off after a restart, and then has to be
+  switched on by hand.
+- Pi Scan no longer warns that `gphoto2` is missing when it is not installed. It is only needed
+  for cameras without CHDK.
+
 ## 2.3.10
 
 - Added the button Restart cameras, also key `2`, to both focus screens. The CHDK cameras restart

@@ -210,12 +210,6 @@ class ScannerSession:
         self._require_state(SessionState.NEW, SessionState.FAILED)
         self._use(cameras)
 
-    def begin_restart(self) -> None:
-        """Cameras that restart have to be prepared again before they can focus."""
-        self._require_state(SessionState.READY_TO_FOCUS)
-        self._unfocused = []
-        self.state = SessionState.NEW
-
     def prepare(self) -> None:
         """Make both cameras ready to focus. One that holds its focus stays as it is."""
         self._prepare(leave_focused=True)

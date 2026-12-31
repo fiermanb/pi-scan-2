@@ -108,19 +108,6 @@ class InputControllerTests(TestCase):
                 self.assertTrue(InputController().handle_key(key, view_model))
                 self.assertEqual(view_model.commands, [command])
 
-    def test_two_restarts_the_cameras_on_both_focus_screens(self) -> None:
-        for screen in (UiScreen.FOCUS_CONFIRMATION, UiScreen.FOCUS_CHOICE):
-            for allowed in (True, False):
-                with self.subTest(screen=screen, allowed=allowed):
-                    view_model = FakeViewModel(
-                        ScannerViewState(screen=screen, can_restart_cameras=allowed)
-                    )
-                    InputController().handle_key("2", view_model)
-                    self.assertEqual(
-                        view_model.commands,
-                        [ApplicationCommand.RESTART_CAMERAS] if allowed else [],
-                    )
-
     def test_letters_choose_the_settings_of_each_camera(self) -> None:
         """U, I, O and P are those of 1.5, where a second screen used them for the shutter."""
         for keys, side, setting in (

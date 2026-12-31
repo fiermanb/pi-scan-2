@@ -22,6 +22,7 @@ from pi_scan.cameras.chdk import (
 from pi_scan.cameras.gphoto import (
     GphotoCamera,
     GphotoError,
+    GphotoExecutableNotFound,
     GphotoTransport,
 )
 from pi_scan.cameras.gphoto import (
@@ -137,6 +138,9 @@ class PhysicalCameraDiscovery:
                     self.gphoto_transport,
                     error_sink=self._gphoto_device_warning,
                 )
+            except GphotoExecutableNotFound:
+                # The program is only installed for cameras without CHDK.
+                devices = ()
             except GphotoError as error:
                 self.event_sink(
                     ApplicationEvent(
@@ -340,9 +344,6 @@ class HardwareApplication:
 
     def focus(self):
         return self._with_storage("focus").focus()
-
-    def restart_cameras(self):
-        return self._with_storage("restart_cameras").restart_cameras()
 
     def dismiss_failure(self):
         return self._application().dismiss_failure()

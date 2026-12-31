@@ -5,7 +5,6 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import suppress
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from time import monotonic, sleep
 from typing import cast
 
 from pi_scan.cameras.chdk import (
@@ -25,7 +24,6 @@ from pi_scan.domain.configuration import (
     save_legacy_configuration,
 )
 from pi_scan.domain.session import (
-    CameraNotFound,
     CameraPair,
     CameraSetup,
     ScannerSession,
@@ -45,11 +43,6 @@ type SessionCameraDiscovery = Callable[[ScannerConfiguration], Sequence[SessionC
 
 
 _AUDIBLE_FAILURES = frozenset({"prepare", "keep_focus", "focus", "capture", "rescan", "recover"})
-
-
-# A camera leaves the bus about one second after the command, and is back after about five.
-_RESTART_DEADLINE_SECONDS = 25.0
-_RESTART_INTERVAL_SECONDS = 1.0
 
 
 def _ignore_event(event: ApplicationEvent) -> None:
@@ -329,44 +322,6 @@ class PiScanApplication:
 
     def focus(self) -> None:
         self._operation("focus", lambda session: session.focus())
-
-    def restart_cameras(self) -> None:
-        self._operation("restart_cameras", self._restart_cameras)
-
-    def _restart_cameras(self, session: ScannerSession) -> None:
-        """Restart the CHDK cameras and prepare them again.
-
-        When one does not come back, the session waits for the preparation, which looks for
-        the cameras again.
-        """
-        session.begin_restart()
-        before = _chdk_cameras(session.cameras)
-        failures = failures_of(lambda camera: cast(ChdkCamera, camera).restart(), before)
-        restarted = [side for side in before if side not in failures]
-        waiting = restarted
-        deadline = monotonic() + _RESTART_DEADLINE_SECONDS
-        while waiting and monotonic() < deadline:
-            sleep(_RESTART_INTERVAL_SECONDS)
-            # While a camera starts, the search can miss it or fail on it.
-            with suppress(Exception):
-                pair, _missing = session.cameras.found_among(
-                    self._search_cameras(again=True), restarted
-                )
-                found = _chdk_cameras(pair)
-                waiting = [
-                    side
-                    for side in restarted
-                    if found[side].device.connection == before[side].device.connection
-                ]
-                if not waiting:
-                    session.replace_cameras(pair)
-        failures |= {
-            side: CameraNotFound("camera did not come back; switch it off and on")
-            for side in waiting
-        }
-        if failures:
-            raise SessionOperationError("restart_cameras", failures)
-        session.prepare()
 
     def dismiss_failure(self) -> None:
         self._operation("dismiss_failure", lambda session: session.dismiss_failure())

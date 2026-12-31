@@ -215,7 +215,6 @@ def test_duplicate_gphoto_serial_warns_instead_of_silently_omitting_camera():
 @pytest.mark.parametrize(
     "failure",
     [
-        GphotoExecutableNotFound("gphoto2 not installed"),
         GphotoLaunchError("gphoto2 is not executable"),
         GphotoTimeout("gphoto2 timed out"),
     ],
@@ -235,6 +234,21 @@ def test_optional_gphoto_failure_warns_without_stopping_startup(failure):
     assert events[0].kind.value == "hardware_warning"
     assert events[0].details["component"] == "gphoto2"
     assert events[0].details["error_type"] == type(failure).__name__
+
+
+def test_a_scanner_without_gphoto2_gives_no_warning_when_no_camera_answers():
+    class NotInstalled:
+        def run(self, arguments):
+            raise GphotoExecutableNotFound("gphoto2 not installed")
+
+    events = []
+    cameras = PhysicalCameraDiscovery(
+        chdk_transport=NoChdkTransportStub(),
+        gphoto_transport=NotInstalled(),
+        event_sink=events.append,
+    ).discover(ScannerConfiguration({}))
+    assert cameras == ()
+    assert events == []
 
 
 def test_startup_failure_ejects_already_mounted_storage(tmp_path):
@@ -995,7 +1009,6 @@ def exchange(tmp_path):
         "prepare",
         "keep_focus",
         "focus",
-        "restart_cameras",
         "capture",
         "rescan",
         "recover",
@@ -1140,10 +1153,6 @@ def test_operator_goes_on_with_an_exchanged_stick_from_the_keyboard(exchange):
         hardware.close()
 
 
-def connection_number(device):
-    return int(device.removeprefix("device-"))
-
-
 class FocusingTransport(PhotographingTransport):
     """Two cameras that keep their zoom and a locked focus while they are switched on.
 
@@ -1157,8 +1166,6 @@ class FocusingTransport(PhotographingTransport):
         self.focused = {}
         self.pages = []
         self.turned_off = []
-        # Cameras that do not come back after a restart.
-        self.stuck = set()
 
     def switch_off(self, serial):
         del self.numbers[serial]
@@ -1192,11 +1199,6 @@ class FocusingTransport(PhotographingTransport):
                 )
             if "PressPowerButton" in command:
                 self.turned_off.append(devices[camera])
-            if command == "reboot -norecon":
-                serial = devices[camera]
-                self.switch_off(serial)
-                if serial not in self.stuck:
-                    self.switch_on(serial, connection_number(camera) + 10)
         return super().run(commands, connection=connection)
 
 
@@ -1271,46 +1273,6 @@ FIRST_SETTINGS = {
     "canon-1": {"position": "even", "zoom": "7", "shutter": "1/30"},
     "canon-2": {"position": "odd", "zoom": "6", "shutter": "1/15"},
 }
-
-
-@pytest.fixture
-def quick_restart(monkeypatch):
-    monkeypatch.setattr("pi_scan.application._RESTART_INTERVAL_SECONDS", 0.01)
-    monkeypatch.setattr("pi_scan.application._RESTART_DEADLINE_SECONDS", 0.3)
-
-
-def test_restarted_cameras_are_prepared_and_have_to_focus_again(scanner, quick_restart):
-    scanner.hardware.finish()
-    scanner.start()
-    assert scanner.prepare()
-    scanner.hardware.restart_cameras()
-    assert scanner.cameras.numbers == {"canon-1": 11, "canon-2": 12}
-    assert scanner.events[-1].details["state"] == "ready_to_focus"
-    assert scanner.events[-1].details["can_keep_focus"] is False
-    scanner.hardware.focus()
-    assert scanner.photograph() == FIRST_BOOK
-
-
-def test_a_camera_that_does_not_come_back_is_found_by_the_next_preparation(scanner, quick_restart):
-    scanner.hardware.finish()
-    scanner.start()
-    scanner.prepare()
-    scanner.cameras.stuck.add("canon-2")
-    with pytest.raises(SessionOperationError) as raised:
-        scanner.hardware.restart_cameras()
-    assert list(raised.value.failures) == ["odd"]
-    assert scanner.events[-1].details["state"] == "new"
-    scanner.cameras.switch_on("canon-2", 30)
-    assert not scanner.prepare()
-    scanner.hardware.focus()
-    assert scanner.photograph() == FIRST_BOOK
-
-
-def test_cameras_restart_only_before_focusing(scanner, quick_restart):
-    with pytest.raises(InvalidSessionTransition):
-        scanner.hardware.restart_cameras()
-    assert scanner.cameras.numbers == {"canon-1": 1, "canon-2": 2}
-    assert scanner.photograph() == FIRST_BOOK
 
 
 def test_the_next_book_goes_on_with_the_cameras_as_they_are(scanner):

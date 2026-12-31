@@ -291,11 +291,6 @@ class ChdkCamera:
             connection=self.device.connection,
         )
 
-    def restart(self) -> None:
-        """Let the camera start again by itself. It comes back with another device number."""
-        self._focused_zoom = None
-        self.transport.run(["reboot -norecon"], connection=self.device.connection)
-
     def download_romlog(self, destination: Path) -> Path:
         """Generate, download, and remove the camera's most recent Canon ROM log."""
         destination.parent.mkdir(parents=True, exist_ok=True)

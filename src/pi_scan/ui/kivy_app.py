@@ -321,7 +321,6 @@ def create_app(
                     "Place pages against the glass.",
                     (
                         ("Focus cameras", ApplicationCommand.FOCUS),
-                        ("Restart cameras", ApplicationCommand.RESTART_CAMERAS),
                         ("Switch left and right", ApplicationCommand.SWITCH_SIDES),
                     ),
                 )
@@ -333,7 +332,6 @@ def create_app(
                     (
                         ("Keep focus", ApplicationCommand.KEEP_FOCUS),
                         ("Focus cameras", ApplicationCommand.FOCUS),
-                        ("Restart cameras", ApplicationCommand.RESTART_CAMERAS),
                         ("Switch left and right", ApplicationCommand.SWITCH_SIDES),
                     ),
                 )
@@ -565,7 +563,6 @@ def create_app(
                 ApplicationCommand.SWITCH_SIDES: state.can_switch_sides,
                 ApplicationCommand.KEEP_FOCUS: state.can_keep_focus,
                 ApplicationCommand.FOCUS: state.can_focus,
-                ApplicationCommand.RESTART_CAMERAS: state.can_restart_cameras,
                 ApplicationCommand.CAPTURE: state.can_capture,
                 ApplicationCommand.RESCAN: state.can_rescan,
                 ApplicationCommand.DISMISS_FAILURE: state.can_dismiss_failure,

@@ -69,8 +69,8 @@ desktop still holds a camera, stop the import itself and reconnect the cameras:
     systemctl --user mask --now gvfs-gphoto2-volume-monitor.service \
         gvfs-mtp-volume-monitor.service
 
-The gPhoto2 backend for other cameras is optional. A missing `gphoto2` produces a hardware
-warning.
+The gPhoto2 backend for other cameras is optional. Without `gphoto2` Pi Scan only looks for CHDK
+cameras.
 
 ## Input
 

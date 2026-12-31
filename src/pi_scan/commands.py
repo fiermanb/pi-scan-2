@@ -15,7 +15,6 @@ class ApplicationCommand(StrEnum):
     PREPARE = "prepare"
     KEEP_FOCUS = "keep_focus"
     FOCUS = "focus"
-    RESTART_CAMERAS = "restart_cameras"
     CAPTURE = "capture"
     RESCAN = "rescan"
     DISMISS_FAILURE = "dismiss_failure"
