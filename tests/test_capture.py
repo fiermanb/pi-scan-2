@@ -24,6 +24,25 @@ class DeliveringCamera(FakeCamera):
 
 
 class CaptureCoordinatorTests(TestCase):
+    def test_the_photographs_arrive_outside_the_scan_disk(self) -> None:
+        places = []
+
+        class NotingCamera(FakeCamera):
+            def capture(self, destination_base):
+                places.append(destination_base.parent)
+                return super().capture(destination_base)
+
+        with TemporaryDirectory() as directory:
+            images = Path(directory)
+            CaptureCoordinator(NotingCamera("even"), NotingCamera("odd")).capture_pair(images, 0)
+            self.assertEqual(
+                sorted(path.name for path in images.iterdir()), ["0000.jpg", "0001.jpg"]
+            )
+            self.assertEqual(len(places), 2)
+            for place in places:
+                self.assertFalse(place.is_relative_to(images))
+                self.assertFalse(place.exists())
+
     def test_tells_that_both_exposures_are_over_before_the_files_are_complete(self) -> None:
         exposed, delivered = Event(), Event()
         calls = []

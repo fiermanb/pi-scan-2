@@ -263,6 +263,10 @@ Installing an update from removable media runs code from that media. Pi Scan the
 
 ## Version Notes
 
+### 2.3.12
+
+* Page pairs are stored faster
+
 ### 2.3.11
 
 * No warning about `gphoto2` when it is not installed

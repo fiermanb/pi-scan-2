@@ -7,6 +7,7 @@ from concurrent.futures import Future, ThreadPoolExecutor, wait
 from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from uuid import uuid4
 
 from pi_scan.cameras.base import CAPTURE_IMAGE_SUFFIXES, Camera
@@ -78,17 +79,17 @@ class CaptureCoordinator:
 
         preserve_staging = False
         try:
-            captures = self._capture_to_staging(cameras, staging, photographed or (lambda: None))
-            not_turned = self._turn_upright(captures)
-            targets = {
-                "even": self._targets(
-                    captures["even"], staging / "even", image_directory, even_page
-                ),
-                "odd": self._targets(
-                    captures["odd"], staging / "odd", image_directory, even_page + 1
-                ),
-            }
-            self._commit(tuple(targets["even"] + targets["odd"]), staging)
+            # The photographs arrive and are turned on the scanner itself, so that each is
+            # written to the scan disk only once.
+            with TemporaryDirectory(prefix="pi-scan-") as folder:
+                received = Path(folder)
+                captures = self._receive(cameras, received, photographed or (lambda: None))
+                not_turned = self._turn_upright(captures)
+                targets = {
+                    "even": self._targets(captures["even"], image_directory, even_page),
+                    "odd": self._targets(captures["odd"], image_directory, even_page + 1),
+                }
+                self._commit(tuple(targets["even"] + targets["odd"]), staging)
             return CapturePairResult(
                 even_page=even_page,
                 odd_page=even_page + 1,
@@ -107,14 +108,14 @@ class CaptureCoordinator:
                 with suppress(OSError):
                     self._directory_sync(image_directory)
 
-    def _capture_to_staging(
-        self, cameras: dict[str, Camera], staging: Path, photographed: Callable[[], None]
+    def _receive(
+        self, cameras: dict[str, Camera], folder: Path, photographed: Callable[[], None]
     ) -> dict[str, Sequence[Path]]:
         captures: dict[str, Sequence[Path]] = {}
         failures: dict[str, Exception] = {}
         with ThreadPoolExecutor(max_workers=2, thread_name_prefix="pi-scan-camera") as executor:
             futures = {
-                executor.submit(camera.capture, staging / side): side
+                executor.submit(camera.capture, folder / side): side
                 for side, camera in cameras.items()
             }
             waiting = set(futures)
@@ -122,7 +123,7 @@ class CaptureCoordinator:
             while waiting:
                 _, waiting = wait(waiting, timeout=_PHOTOGRAPHED_INTERVAL_SECONDS)
                 if not reported and all(
-                    _is_photographed(future, staging / side) for future, side in futures.items()
+                    _is_photographed(future, folder / side) for future, side in futures.items()
                 ):
                     reported = True
                     # A message that fails must not cost the pages.
@@ -137,7 +138,7 @@ class CaptureCoordinator:
         if failures:
             raise CapturePairError("one or more cameras failed", failures)
         for side, paths in captures.items():
-            self._validate_artifacts(side, staging / side, paths)
+            self._validate_artifacts(side, folder / side, paths)
         return captures
 
     @staticmethod
@@ -185,9 +186,7 @@ class CaptureCoordinator:
                 raise CapturePairError(f"{side} camera returned an empty or missing file: {path}")
 
     @staticmethod
-    def _targets(
-        paths: Sequence[Path], base: Path, output: Path, page: int
-    ) -> list[tuple[Path, Path]]:
+    def _targets(paths: Sequence[Path], output: Path, page: int) -> list[tuple[Path, Path]]:
         return [(path, output / f"{page:04d}{_published_suffix(path)}") for path in paths]
 
     def _commit(self, files: tuple[tuple[Path, Path], ...], staging: Path) -> None:
@@ -197,8 +196,10 @@ class CaptureCoordinator:
         committed: list[Path] = []
         try:
             backup_directory.mkdir()
-            for source, _ in files:
-                self._file_sync(source)
+            staged = [(staging / source.name, target) for source, target in files]
+            for (source, _), (copy, _) in zip(files, staged, strict=True):
+                shutil.copyfile(source, copy)
+                self._file_sync(copy)
             for _, target in files:
                 if target.exists():
                     backup = backup_directory / f"{len(backups)}-{target.name}"
@@ -210,8 +211,8 @@ class CaptureCoordinator:
                     self._file_sync(backup)
                 for directory in (backup_directory, staging, image_directory):
                     self._directory_sync(directory)
-            for source, target in files:
-                os.replace(source, target)
+            for copy, target in staged:
+                os.replace(copy, target)
                 committed.append(target)
             for target in committed:
                 self._file_sync(target)

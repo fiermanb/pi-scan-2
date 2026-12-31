@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.3.12
+
+- A pair is stored faster. The photographs are received and turned in a temporary folder on the
+  scanner, and written to the scan disk once instead of twice.
+
 ## 2.3.11
 
 - Removed the button Restart cameras. A camera can stay off after a restart, and then has to be
